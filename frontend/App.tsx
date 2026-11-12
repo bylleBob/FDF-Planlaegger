@@ -8,6 +8,8 @@ import {
   ScrollView,
   TouchableOpacity,
   SafeAreaView,
+  TextInput,
+  Alert,
 } from 'react-native';
 
 // Menuens punkter på appens forside.
@@ -48,6 +50,27 @@ export default function App() {
   // Gemmer den dato, brugeren har valgt i kalenderen.
   const [selectedDate, setSelectedDate] = useState(today);
 
+  // Styrer om formularen til en ny lejr skal vises.
+  const [showCampForm, setShowCampForm] = useState(false);
+
+  // Gemmer navnet på den lejr, brugeren er ved at oprette.
+  const [campName, setCampName] = useState('');
+
+  // Gemmer lejrens startdato og slutdato som tekst.
+  const [campStartDate, setCampStartDate] = useState('');
+
+  // Gemmer lejrens slutdato som tekst.
+  const [campEndDate, setCampEndDate] = useState('');
+  
+  // Gemmer alle oprettede lejre i en liste.
+  const [camps, setCamps] = useState<
+    {id: number; name: string; startDate: string; endDate: string}[]>
+  ([]);
+
+  // Gemmer ID'et på den lejr, der redigeres.
+  // null betyder, at vi ikke er i gang med at redigere.
+  const [editingCampId, setEditingCampId] = useState<number | null>(null);
+
   // Beregner hvilken ugedag månedens første dag falder på.
   // JavaScript bruger søndag som dag 0, så vi tilpasser til mandag.
   const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -84,6 +107,112 @@ export default function App() {
       month === selectedDate.getMonth() &&
       year === selectedDate.getFullYear()
     );
+  }
+    // Åbner formularen med oplysningerne fra den valgte lejr.
+  function editCamp(camp: {
+    id: number;
+    name: string;
+    startDate: string;
+    endDate: string;
+  }) {
+    // Husker hvilken lejr der skal ændres.
+    setEditingCampId(camp.id);
+
+    // Indsætter lejrens nuværende oplysninger i formularen.
+    setCampName(camp.name);
+    setCampStartDate(camp.startDate);
+    setCampEndDate(camp.endDate);
+
+    // Åbner formularen.
+    setShowCampForm(true);
+  }
+  // Spørger brugeren, før en lejr slettes.
+function deleteCamp(campId: number) {
+  Alert.alert(
+    'Slet lejr',
+    'Er du sikker på, at du vil slette denne lejr?',
+    [
+      {
+        // Brugeren kan fortryde sletningen.
+        text: 'Annuller',
+        style: 'cancel',
+      },
+      {
+        // Sletter lejren, hvis brugeren bekræfter.
+        text: 'Slet',
+        style: 'destructive',
+        onPress: () => {
+          setCamps((currentCamps) =>
+            currentCamps.filter((camp) => camp.id !== campId)
+          );
+
+          // Giver besked, hvis den slettede lejr var under redigering.
+          if (editingCampId === campId) {
+            setEditingCampId(null);
+            setShowCampForm(false);
+            setCampName('');
+            setCampStartDate('');
+            setCampEndDate('');
+          }
+        },
+      },
+    ]
+  );
+}
+  // Kontrollerer oplysningerne og gemmer en ny lejr.
+// Gemmer en ny lejr eller opdaterer en eksisterende lejr.
+  function saveCamp() {
+    // Kontrollerer at alle felter er udfyldt.
+    if (
+      campName.trim() === '' ||
+      campStartDate.trim() === '' ||
+      campEndDate.trim() === ''
+    ) {
+      alert('Udfyld venligst lejrens navn, startdato og slutdato.');
+      return;
+    }
+
+    if (editingCampId !== null) {
+      // Opdaterer den lejr, som brugeren er i gang med at redigere.
+      setCamps((currentCamps) =>
+        currentCamps.map((camp) =>
+          camp.id === editingCampId
+            ? {
+                ...camp,
+                name: campName.trim(),
+                startDate: campStartDate.trim(),
+                endDate: campEndDate.trim(),
+              }
+            : camp
+        )
+      );
+
+      alert('Lejren er blevet opdateret!');
+    } else {
+      // Opretter en helt ny lejr.
+      setCamps((currentCamps) => [
+        ...currentCamps,
+        {
+          id: Date.now(),
+          name: campName.trim(),
+          startDate: campStartDate.trim(),
+          endDate: campEndDate.trim(),
+        },
+      ]);
+
+      alert('Lejren er blevet oprettet!');
+    }
+
+    // Rydder formularens felter.
+    setCampName('');
+    setCampStartDate('');
+    setCampEndDate('');
+
+    // Nulstiller redigeringstilstanden.
+    setEditingCampId(null);
+
+    // Lukker formularen.
+    setShowCampForm(false);
   }
 
   // Appens visuelle indhold begynder her.
@@ -241,14 +370,90 @@ export default function App() {
           <View style={styles.selectedCard}>
             <Text style={styles.selectedHeading}>Dine lejre</Text>
 
-            <Text style={styles.emptyText}>
-              Du har endnu ikke oprettet nogen lejre.
-            </Text>
+           {/* Viser en besked, hvis der endnu ikke er oprettet lejre. */}
+            {camps.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Du har endnu ikke oprettet nogen lejre.
+              </Text>
+            ) : (
+              // Gennemløber listen og viser hvert oprettet lejrkort.
+              camps.map((camp) => (
+                <View key={camp.id} style={styles.campCard}>
+                  <Text style={styles.campName}>{camp.name}</Text>
+
+                  <Text style={styles.campDate}>
+                    Fra: {camp.startDate}
+                  </Text>
+
+                  {/* Åbner formularen med den valgte lejrs oplysninger. */}
+                  <TouchableOpacity
+                    style={styles.createButton}
+                    onPress={() => deleteCamp(camp.id)}
+                  >
+                    <Text style={styles.createButtonText}>Slet lejr</Text>
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
+
+
+            {/* Formularen vises kun, når brugeren trykker på Opret ny lejr. */}
+            {showCampForm && (
+              <View style={styles.campForm}>
+                <Text style={styles.selectedHeading}>
+                  {editingCampId  !==null ? 'Rediger lejr' : 'Opret ny lejr'}
+                </Text>
+
+                {/* Felt til lejrens navn. */}
+                <Text style={styles.formLabel}>Lejrens navn</Text>
+                <TextInput
+                  style={styles.formInput}
+                  placeholder="Skriv lejrens navn"
+                  value={campName}
+                  onChangeText={setCampName}
+                />
+
+                {/* Felt til lejrens startdato. */}
+                <Text style={styles.formLabel}>Startdato</Text>
+                <TextInput
+                  style={styles.formInput}
+                  placeholder="DD-MM-ÅÅÅÅ"
+                  value={campStartDate}
+                  onChangeText={setCampStartDate}
+                />
+
+                {/* Felt til lejrens slutdato. */}
+                <Text style={styles.formLabel}>Slutdato</Text>
+                <TextInput
+                  style={styles.formInput}
+                  placeholder="DD-MM-ÅÅÅÅ"
+                  value={campEndDate}
+                  onChangeText={setCampEndDate}
+                />
+
+                <TouchableOpacity
+                  style={styles.createButton}
+                  onPress={saveCamp}
+                >
+                  <Text style={styles.createButtonText}>
+                    {editingCampId !== null ? 'Opdater lejr' : 'Gem lejr'}
+                    </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  onPress={() => setShowCampForm(false)}
+                >
+                  <Text style={styles.cancelButtonText}>Annuller</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
           </View>
           {/* Knap til at starte oprettelsen af en ny lejr. */}
           <TouchableOpacity
             style={styles.createButton}
-            onPress={() => alert('Her åbner vi formularen til en ny lejr.')}
+            onPress={() => setShowCampForm(true)}
           >
             <Text style={styles.createButtonText}>+ Opret ny lejr</Text>
           </TouchableOpacity>
@@ -396,4 +601,82 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
+    // Design af formularen til oprettelse af lejre.
+  campForm: {
+    marginTop: 20,
+    padding: 15,
+    backgroundColor: '#F4F6F4',
+    borderRadius: 12,
+  },
+
+  // Overskrifter over formularens felter.
+  formLabel: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#173D2A',
+    marginTop: 15,
+    marginBottom: 6,
+  },
+
+  // Udseende af tekstfelterne.
+  formInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D5DED7',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 15,
+  },
+
+  // Knappen til at annullere oprettelsen.
+  cancelButton: {
+    padding: 12,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+
+  cancelButtonText: {
+    color: '#65736A',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  // Udseendet af hvert oprettet lejrkort.
+  campCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 15,
+    marginTop: 12,
+    borderLeftWidth: 4,
+    borderLeftColor: '#176B3A',
+  },
+
+  // Lejrens navn.
+  campName: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#173D2A',
+    marginBottom: 8,
+  },
+
+  // Lejrens start- og slutdato.
+  campDate: {
+    fontSize: 14,
+    color: '#65736A',
+    marginTop: 3,
+  },
+  // Udseendet af sletteknappen.
+  deleteButton: {
+    backgroundColor: '#FCE8E8',
+    padding: 15,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+
+  // Teksten på sletteknappen.
+  deleteButtonText: {
+    color: '#B42318',
+    fontSize: 16,
+    fontWeight: 'bold',
+  }
 });
