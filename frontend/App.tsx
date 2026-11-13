@@ -30,6 +30,48 @@ const monthNames = [
 // Ugedagene vises med mandag som første dag.
 const weekdays = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'];
 
+// Alle hold, som kan have deltagere på en lejr.
+const participantGroups = [
+  '1. Puslinge',
+  '2. Puslinge',
+  '1. Tumlinge',
+  '2. Tumlinge',
+  '1. Pilte',
+  '2. Pilte',
+  '1. Væbnere',
+  '2. Væbnere',
+  '1. Seniorvæbnere',
+  '2. Seniorvæbnere',
+  'Tambourkorps',
+  'Numlinge',
+  'Seniorer',
+  'K nørden',
+  'K Krea',
+] as const;
+
+// Definerer, hvordan deltagerantallet gemmes for hvert hold.
+type ParticipantGroup = (typeof participantGroups)[number];
+type ParticipantCounts = Record<ParticipantGroup, string>;
+
+// Starter med nul deltagere på alle hold.
+const emptyParticipantCounts: ParticipantCounts = {
+  '1. Puslinge': '0',
+  '2. Puslinge': '0',
+  '1. Tumlinge': '0',
+  '2. Tumlinge': '0',
+  '1. Pilte': '0',
+  '2. Pilte': '0',
+  '1. Væbnere': '0',
+  '2. Væbnere': '0',
+  '1. Seniorvæbnere': '0',
+  '2. Seniorvæbnere': '0',
+  Tambourkorps: '0',
+  Numlinge: '0',
+  Seniorer: '0',
+  'K nørden': '0',
+  'K Krea': '0',
+};
+
 // Omdanner en dato til eksempelvis "12. November 2026".
 function formatDate(date: Date) {
   return `${date.getDate()}. ${monthNames[date.getMonth()]} ${date.getFullYear()}`;
@@ -61,11 +103,21 @@ export default function App() {
 
   // Gemmer lejrens slutdato som tekst.
   const [campEndDate, setCampEndDate] = useState('');
+
+  // Gemmer deltagerantallet for hvert hold i lejrformularen.
+  const [campParticipants, setCampParticipants] =
+  useState<ParticipantCounts>({ ...emptyParticipantCounts });
   
-  // Gemmer alle oprettede lejre i en liste.
+  // Gemmer alle oprettede lejre og deltagerantallet for hvert hold.
   const [camps, setCamps] = useState<
-    {id: number; name: string; startDate: string; endDate: string}[]>
-  ([]);
+    {
+      id: number;
+      name: string;
+      startDate: string;
+      endDate: string;
+      participants: ParticipantCounts;
+    }[]
+  >([]);
 
   // Gemmer ID'et på den lejr, der redigeres.
   // null betyder, at vi ikke er i gang med at redigere.
@@ -108,12 +160,44 @@ export default function App() {
       year === selectedDate.getFullYear()
     );
   }
+  // Omregner en dato fra DD-MM-ÅÅÅÅ til et Date-objekt.
+  function parseCampDate(dateString: string): Date | null {
+    const parts = dateString.split('-');
+
+    // Kontrollerer, at datoen har dag, måned og år.
+    if (parts.length !== 3) {
+      return null;
+    }
+
+    const day = Number(parts[0]);
+    const month = Number(parts[1]);
+    const year = Number(parts[2]);
+
+    // Kontrollerer, at alle tre dele er gyldige tal.
+    if (!day || !month || !year) {
+      return null;
+    }
+
+    const date = new Date(year, month - 1, day);
+
+    // Afviser datoer, som ikke findes i kalenderen.
+    if (
+      date.getDate() !== day ||
+      date.getMonth() !== month - 1 ||
+      date.getFullYear() !== year
+    ) {
+      return null;
+    }
+
+    return date;
+  }
     // Åbner formularen med oplysningerne fra den valgte lejr.
   function editCamp(camp: {
     id: number;
     name: string;
     startDate: string;
     endDate: string;
+    participants: ParticipantCounts;
   }) {
     // Husker hvilken lejr der skal ændres.
     setEditingCampId(camp.id);
@@ -122,6 +206,9 @@ export default function App() {
     setCampName(camp.name);
     setCampStartDate(camp.startDate);
     setCampEndDate(camp.endDate);
+
+    // Henter lejrens gemte deltagerantal ind i formularen.
+    setCampParticipants({ ...camp.participants });
 
     // Åbner formularen.
     setShowCampForm(true);
@@ -182,6 +269,9 @@ function deleteCamp(campId: number) {
                 name: campName.trim(),
                 startDate: campStartDate.trim(),
                 endDate: campEndDate.trim(),
+
+                // Opdaterer deltagerantallet for hvert hold.
+                participants: { ...campParticipants },
               }
             : camp
         )
@@ -193,10 +283,13 @@ function deleteCamp(campId: number) {
       setCamps((currentCamps) => [
         ...currentCamps,
         {
-          id: Date.now(),
-          name: campName.trim(),
-          startDate: campStartDate.trim(),
-          endDate: campEndDate.trim(),
+            id: Date.now(),
+            name: campName.trim(),
+            startDate: campStartDate.trim(),
+            endDate: campEndDate.trim(),
+
+            // Gemmer deltagerantallene, som brugeren har indtastet.
+            participants: { ...campParticipants  },
         },
       ]);
 
@@ -250,6 +343,10 @@ function deleteCamp(campId: number) {
                 // Åbner lejrsiden.
                 else if (item.title === 'Lejre') {
                   setScreen('camps');
+                }
+                // Åbner aktivitetssiden.
+                else if (item.title === 'Aktiviteter') {
+                  setScreen('activities');
                 }
                 // De øvrige sider bygges senere.
                 else {
@@ -347,13 +444,66 @@ function deleteCamp(campId: number) {
               {formatDate(selectedDate)}
             </Text>
 
-            <Text style={styles.emptyText}>
-              Der er endnu ikke oprettet aktiviteter eller lejre på denne dato.
-            </Text>
+            {/* Finder de lejre, som foregår på den valgte dato. */}
+            {camps.filter((camp) => {
+              const startDate = parseCampDate(camp.startDate);
+              const endDate = parseCampDate(camp.endDate);
+
+              // Springer lejre over, hvis datoerne ikke er gyldige.
+              if (!startDate || !endDate) {
+                return false;
+              }
+
+              // Kontrollerer, om den valgte dato ligger i lejrperioden.
+              const selected = new Date(
+                selectedDate.getFullYear(),
+                selectedDate.getMonth(),
+                selectedDate.getDate()
+              );
+
+              return selected >= startDate && selected <= endDate;
+            }).length === 0 ? (
+              <Text style={styles.emptyText}>
+                Der er ingen lejre på denne dato.
+              </Text>
+            ) : (
+              camps
+                .filter((camp) => {
+                  const startDate = parseCampDate(camp.startDate);
+                  const endDate = parseCampDate(camp.endDate);
+
+                  if (!startDate || !endDate) {
+                    return false;
+                  }
+
+                  const selected = new Date(
+                    selectedDate.getFullYear(),
+                    selectedDate.getMonth(),
+                    selectedDate.getDate()
+                  );
+
+                  return selected >= startDate && selected <= endDate;
+                })
+                .map((camp) => (
+                  <View key={camp.id} style={styles.campCard}>
+                    <Text style={styles.campName}>{camp.name}</Text>
+
+                    <Text style={styles.campDate}>
+                      Fra: {camp.startDate}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Til: {camp.endDate}
+                    </Text>
+                  </View>
+                ))
+            )}
+            {/* Kalenderens hvide kort med måned og datoer. */}
+            <View style={styles.calendarCard}></View>
           </View>
         </ScrollView>
 
-      ) : (
+      ) : screen === 'camps' ? (
 
         // Lejrens side vises, når brugeren vælger Lejre.
         <ScrollView contentContainerStyle={styles.content}>
@@ -384,6 +534,42 @@ function deleteCamp(campId: number) {
                   <Text style={styles.campDate}>
                     Fra: {camp.startDate}
                   </Text>
+
+                  {/* Viser lejrens slutdato. */}
+                  <Text style={styles.campDate}>
+                    Til: {camp.endDate}
+                  </Text>
+
+                  {/* Beregner og viser det samlede antal deltagere på lejren. */}
+                  <Text style={styles.participantHeading}>
+                    Samlet deltagerantal: {
+                      participantGroups.reduce(
+                        (total, group) =>
+                          total + Number(camp.participants?.[group] ?? 0),
+                        0
+                      )
+                    } deltagere
+                  </Text>
+
+
+                 
+
+                  {/* Viser deltagerantallet for hvert hold på lejren. */}
+                  <View style={{ marginTop: 10 }}>
+                    {participantGroups.map((group) => (
+                      <Text key={group} style={styles.campDate}>
+                        {group}: {camp.participants?.[group] ?? '0'} deltagere
+                      </Text>
+                    ))}
+                  </View>
+
+                  {/* Åbner formularen med den valgte lejrs oplysninger. */}
+                  <TouchableOpacity
+                    style={styles.createButton}
+                    onPress={() => editCamp(camp)}
+                  >
+                    <Text style={styles.createButtonText}>Rediger lejr</Text>
+                  </TouchableOpacity>
 
                   {/* Åbner formularen med den valgte lejrs oplysninger. */}
                   <TouchableOpacity
@@ -430,6 +616,30 @@ function deleteCamp(campId: number) {
                   value={campEndDate}
                   onChangeText={setCampEndDate}
                 />
+                {/* Overskrift til deltagerantallet. */}
+                <Text style={styles.participantHeading}>
+                  Deltagerantal pr. hold
+                </Text>
+
+                {/* Viser et indtastningsfelt for hvert FDF-hold. */}
+                {participantGroups.map((group) => (
+                  <View key={group} style={styles.participantRow}>
+                    <Text style={styles.participantLabel}>{group}</Text>
+
+                    <TextInput
+                      style={styles.participantInput}
+                      keyboardType="number-pad"
+                      value={campParticipants[group]}
+                      onChangeText={(value) => {
+                        // Opdaterer kun deltagerantallet for det valgte hold.
+                        setCampParticipants((current) => ({
+                          ...current,
+                          [group]: value.replace(/[^0-9]/g, ''),
+                        }));
+                      }}
+                    />
+                  </View>
+                ))}
 
                 <TouchableOpacity
                   style={styles.createButton}
@@ -453,10 +663,38 @@ function deleteCamp(campId: number) {
           {/* Knap til at starte oprettelsen af en ny lejr. */}
           <TouchableOpacity
             style={styles.createButton}
-            onPress={() => setShowCampForm(true)}
+            // Starter en ny lejr med tomme felter og nul deltagere.
+            onPress={() => {
+              setEditingCampId(null);
+              setCampName('');
+              setCampStartDate('');
+              setCampEndDate('');
+              setCampParticipants({ ...emptyParticipantCounts });
+              setShowCampForm(true);
+            }}
           >
             <Text style={styles.createButtonText}>+ Opret ny lejr</Text>
           </TouchableOpacity>
+        </ScrollView>
+
+      ) : (
+
+        // Aktiviteternes side vises, når brugeren vælger Aktiviteter.
+        <ScrollView contentContainerStyle={styles.content}>
+
+          {/* Tilbage-knap til hovedmenuen. */}
+          <TouchableOpacity onPress={() => setScreen('home')}>
+            <Text style={styles.backButton}>‹ Tilbage til hovedmenu</Text>
+          </TouchableOpacity>
+
+          {/* Overskrift på aktivitetssiden. */}
+          <Text style={styles.welcome}>Aktiviteter</Text>
+
+          {/* Kort introduktion til siden. */}
+          <Text style={styles.subtitle}>
+            Her kan du oprette og planlægge FDF-aktiviteter.
+          </Text>
+
         </ScrollView>
       )}
     </SafeAreaView>
@@ -678,5 +916,40 @@ const styles = StyleSheet.create({
     color: '#B42318',
     fontSize: 16,
     fontWeight: 'bold',
-  }
+  },
+
+  // Overskriften over deltagerantallene.
+  participantHeading: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#173D2A',
+    marginTop: 25,
+    marginBottom: 10,
+  },
+
+  // Række med holdnavn og deltagerantal.
+  participantRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+
+  // Holdets navn.
+  participantLabel: {
+    flex: 1,
+    fontSize: 14,
+    color: '#173D2A',
+  },
+
+  // Feltet til deltagerantal.
+  participantInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D5DED7',
+    borderRadius: 8,
+    padding: 8,
+    width: 75,
+    textAlign: 'center',
+  },
 });
