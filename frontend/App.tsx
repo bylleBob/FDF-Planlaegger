@@ -85,6 +85,40 @@ export default function App() {
   // Mulige værdier er 'home', 'calendar' og 'camps'.
   const [screen, setScreen] = useState('home');
 
+  // Holder styr på, om en aktivitet varer én eller flere dage.
+  // Én dag er valgt som standard.
+  const [activityDuration, setActivityDuration] = useState('one');
+
+  // Gemmer aktivitetens startdato.
+  const [activityStartDate, setActivityStartDate] = useState('');
+
+  // Gemmer aktivitetens slutdato.
+  const [activityEndDate, setActivityEndDate] = useState('');
+
+  // Gemmer navnet på aktiviteten.
+  const [activityName, setActivityName] = useState('');
+
+  // Gemmer aktivitetens starttidspunkt.
+  const [activityStartTime, setActivityStartTime] = useState('');
+
+  // Gemmer aktivitetens sluttidspunkt.
+  const [activityEndTime, setActivityEndTime] = useState('');
+
+  // Gemmer stedet, hvor aktiviteten foregår.
+  const [activityLocation, setActivityLocation] = useState('');
+
+  // Gemmer beskrivelsen af aktiviteten.
+  const [activityDescription, setActivityDescription] = useState('');
+
+  // Gemmer de FDF-hold, der er valgt til aktiviteten.
+  const [activityGroups, setActivityGroups] = useState<string[]>([]);
+
+  // Gemmer alle aktiviteter, der er oprettet.
+  const [activities, setActivities] = useState<any[]>([]);
+
+  // Gemmer ID'et på den aktivitet, der redigeres.
+  const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
+
   // Gemmer den måned og det år, kalenderen viser.
   const [month, setMonth] = useState(today.getMonth());
   const [year, setYear] = useState(today.getFullYear());
@@ -246,7 +280,105 @@ function deleteCamp(campId: number) {
     ]
   );
 }
-  // Kontrollerer oplysningerne og gemmer en ny lejr.
+
+// Gemmer en ny aktivitet på listen.
+const saveActivity = () => {
+  // Kontrollerer, at aktiviteten har et navn.
+  if (!activityName.trim()) {
+    Alert.alert('Mangler navn', 'Du skal give aktiviteten et navn.');
+    return;
+  }
+
+  // Opretter et nyt aktivitetsobjekt med alle oplysninger.
+  const newActivity = {
+    id: Date.now().toString(),
+    name: activityName,
+    duration: activityDuration,
+    startDate: activityStartDate,
+    endDate: activityDuration === 'multiple' ? activityEndDate : activityStartDate,
+    startTime: activityStartTime,
+    endTime: activityEndTime,
+    location: activityLocation,
+    description: activityDescription,
+    groups: activityGroups,
+  };
+
+  // Opdaterer en eksisterende aktivitet eller opretter en ny.
+  if (editingActivityId !== null) {
+    setActivities((currentActivities) =>
+      currentActivities.map((activity) =>
+        activity.id === editingActivityId
+          ? { ...newActivity, id: editingActivityId }
+          : activity
+      )
+    );
+  } else {
+    setActivities((currentActivities) => [
+      ...currentActivities,
+      newActivity,
+    ]);
+  }
+
+// Nulstiller redigeringstilstanden.
+setEditingActivityId(null);
+
+  // Giver besked om, at aktiviteten er gemt.
+  Alert.alert(
+    'Aktivitet gemt',
+    editingActivityId !== null
+      ? 'Aktiviteten er blevet opdateret.'
+      : 'Aktiviteten er nu oprettet.'
+  );
+};
+
+// Spørger brugeren, før en aktivitet slettes.
+function deleteActivity(activityId: string) {
+  Alert.alert(
+    'Slet aktivitet',
+    'Er du sikker på, at du vil slette denne aktivitet?',
+    [
+      {
+        // Giver mulighed for at fortryde.
+        text: 'Annuller',
+        style: 'cancel',
+      },
+      {
+        // Sletter aktiviteten, hvis brugeren bekræfter.
+        text: 'Slet',
+        style: 'destructive',
+        onPress: () => {
+          setActivities((currentActivities) =>
+            currentActivities.filter(
+              (activity) => activity.id !== activityId
+            )
+          );
+        },
+      },
+    ]
+  );
+}
+
+// Åbner en eksisterende aktivitet, så den kan redigeres.
+function editActivity(activity: any) {
+  // Gemmer ID'et på aktiviteten, der redigeres.
+  setEditingActivityId(activity.id);
+
+  // Indsætter aktivitetens oplysninger i formularen.
+  setActivityName(activity.name);
+  setActivityDuration(activity.duration);
+  setActivityStartDate(activity.startDate);
+  setActivityEndDate(activity.endDate);
+  setActivityStartTime(activity.startTime);
+  setActivityEndTime(activity.endTime);
+  setActivityLocation(activity.location);
+  setActivityDescription(activity.description);
+  setActivityGroups(activity.groups);
+
+  // Ruller formularen frem, så den kan udfyldes.
+  setScreen('activities');
+}
+
+// Kontrollerer oplysningerne og gemmer en ny lejr.
 // Gemmer en ny lejr eller opdaterer en eksisterende lejr.
   function saveCamp() {
     // Kontrollerer at alle felter er udfyldt.
@@ -690,10 +822,202 @@ function deleteCamp(campId: number) {
           {/* Overskrift på aktivitetssiden. */}
           <Text style={styles.welcome}>Aktiviteter</Text>
 
-          {/* Kort introduktion til siden. */}
+          {/* Overskrift til listen med gemte aktiviteter. */}
+          <Text style={styles.sectionTitle}>Dine oprettede aktiviteter</Text>
+
+          {/* Viser en besked, hvis der endnu ikke er gemt aktiviteter. */}
+          {activities.length === 0 ? (
+            <Text style={styles.emptyText}>
+              Du har endnu ikke oprettet nogen aktiviteter.
+            </Text>
+          ) : (
+            /* Viser alle aktiviteter, der er gemt. */
+            activities.map((activity) => (
+              <View key={activity.id} style={styles.campCard}>
+                <Text style={styles.campName}>{activity.name}</Text>
+                <Text style={styles.campDate}>
+                  Dato: {activity.startDate}
+                </Text>
+                <Text style={styles.campDate}>
+                  Tid: {activity.startTime} - {activity.endTime}
+                </Text>
+                <Text style={styles.campDate}>
+                  Sted: {activity.location}
+                </Text>
+                {/* Viser hvilke FDF-hold der deltager i aktiviteten. */}
+                <Text style={styles.campDate}>
+                  Hold: {activity.groups.length > 0
+                    ? activity.groups.join(', ')
+                    : 'Ingen hold valgt'}
+                </Text>
+
+                {/* Viser beskrivelsen af aktiviteten. */}
+                <Text style={styles.campDate}>
+                  Beskrivelse: {activity.description || 'Ingen beskrivelse'}
+                </Text>
+                {/* Knap til at redigere aktiviteten. */}
+                <TouchableOpacity
+                  style={styles.createButton}
+                  onPress={() => editActivity(activity)}
+                >
+                  <Text style={styles.createButtonText}>Rediger aktivitet</Text>
+                </TouchableOpacity>
+
+                {/* Knap til at slette aktiviteten. */}
+                <TouchableOpacity
+                  style={styles.deleteButton}
+                  onPress={() => deleteActivity(activity.id)}
+                >
+                  <Text style={styles.deleteButtonText}>Slet aktivitet</Text>
+                </TouchableOpacity>
+
+              </View>
+            ))
+          )}
+
+          {/* Vælg om aktiviteten varer én eller flere dage. */}
           <Text style={styles.subtitle}>
-            Her kan du oprette og planlægge FDF-aktiviteter.
+            Hvor længe varer aktiviteten?
           </Text>
+
+          {/* Knap til aktiviteter på én dag. */}
+          <TouchableOpacity
+            style={[
+              styles.activityDurationButton,
+              activityDuration === 'one' && { backgroundColor: '#d6eadf' },
+            ]}
+            onPress={() => setActivityDuration('one')}
+          >
+            <Text style={styles.activityDurationButtonText}>Én dag</Text>
+          </TouchableOpacity>
+
+          {/* Knap til aktiviteter over flere dage. */}
+          <TouchableOpacity
+            style={[
+              styles.activityDurationButton,
+              activityDuration === 'multiple' && { backgroundColor: '#d6eadf' },
+            ]}
+            onPress={() => setActivityDuration('multiple')}
+          >
+            <Text style={styles.activityDurationButtonText}>Flere dage</Text>
+          </TouchableOpacity>
+          {/* Felt til aktivitetens navn. */}
+          <Text style={styles.formLabel}>Aktivitetens navn</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="F.eks. Bål og snobrød"
+            value={activityName}
+            onChangeText={setActivityName}
+          />
+          {/* Felt til aktivitetens starttidspunkt. */}
+          <Text style={styles.formLabel}>Starttidspunkt</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="F.eks. 10:00"
+            value={activityStartTime}
+            onChangeText={setActivityStartTime}
+          />
+
+          {/* Felt til aktivitetens sluttidspunkt. */}
+          <Text style={styles.formLabel}>Sluttidspunkt</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="F.eks. 12:00"
+            value={activityEndTime}
+            onChangeText={setActivityEndTime}
+          />
+
+          {/* Felt til stedet, hvor aktiviteten foregår. */}
+          <Text style={styles.formLabel}>Sted</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="F.eks. kredshuset eller skoven"
+            value={activityLocation}
+            onChangeText={setActivityLocation}
+          />
+
+          {/* Overskrift til valg af deltagende FDF-hold. */}
+          <Text style={styles.formLabel}>Hvem skal deltage?</Text>
+
+          {/* Gennemgår alle FDF-hold og viser dem som valgbare knapper. */}
+          {participantGroups.map((group) => (
+            <TouchableOpacity
+              key={group}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: 10,
+                marginBottom: 5,
+                backgroundColor: activityGroups.includes(group)
+                  ? '#d6eadf'
+                  : '#f2f2f2',
+                borderRadius: 8,
+              }}
+              onPress={() => {
+                // Fjerner holdet, hvis det allerede er valgt, ellers tilføjes det.
+                setActivityGroups((currentGroups) =>
+                  currentGroups.includes(group)
+                    ? currentGroups.filter((item) => item !== group)
+                    : [...currentGroups, group]
+                );
+              }}
+            >
+              <Text style={{ fontSize: 16 }}>
+                {activityGroups.includes(group) ? '☑' : '☐'} {group}
+              </Text>
+            </TouchableOpacity>
+          ))}
+
+          {/* Felt til aktivitetens startdato. */}
+          <Text style={styles.formLabel}>Startdato</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="DD-MM-ÅÅÅÅ"
+            value={activityStartDate}
+            onChangeText={setActivityStartDate}
+          />
+
+          {/* Slutdato vises kun, hvis flere dage er valgt. */}
+          {activityDuration === 'multiple' && (
+            <>
+              <Text style={styles.formLabel}>Slutdato</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="DD-MM-ÅÅÅÅ"
+                value={activityEndDate}
+                onChangeText={setActivityEndDate}
+              />
+            </>
+          )}
+
+          {/* Felt til beskrivelse af aktiviteten. */}
+          <Text style={styles.formLabel}>Beskrivelse</Text>
+          <TextInput
+            style={[styles.formInput, { height: 110, textAlignVertical: 'top' }]}
+            placeholder="Beskriv hvad aktiviteten går ud på..."
+            value={activityDescription}
+            onChangeText={setActivityDescription}
+            multiline
+          />
+          {/* Knap til at gemme den nye aktivitet. */}
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#176B3A',
+              padding: 15,
+              borderRadius: 10,
+              alignItems: 'center',
+              marginTop: 20,
+              marginBottom: 30,
+            }}
+            onPress={saveActivity}
+          >
+            {/* Viser den rigtige tekst, afhængigt af om vi opretter eller redigerer. */}
+            <Text style={{ color: 'white', fontSize: 16, fontWeight: 'bold' }}>
+              {editingActivityId !== null ? 'Gem ændringer' : 'Gem aktivitet'}
+            </Text>
+          </TouchableOpacity>
+
+          
 
         </ScrollView>
       )}
@@ -755,7 +1079,23 @@ const styles = StyleSheet.create({
   menuText: { flex: 1 },
   menuTitle: { fontSize: 17, fontWeight: 'bold', color: '#173D2A' },
   menuDescription: { fontSize: 13, color: '#718078', marginTop: 4 },
-  arrow: { fontSize: 28, color: '#176B3A' },
+  activityDurationButton: {
+    backgroundColor: '#D5DED7',
+    borderRadius: 20,
+    padding: 12,
+    marginRight: 10,
+  },
+   // Udseendet af pilen på hovedmenuens kort.
+  arrow: {
+    fontSize: 26,
+    color: '#176B3A',
+    marginLeft: 10,
+  },
+  activityDurationButtonText: {
+    color: '#26382D',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
   backButton: {
     fontSize: 16,
     color: '#176B3A',
