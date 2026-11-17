@@ -27,6 +27,8 @@ const monthNames = [
   'Juli', 'August', 'September', 'Oktober', 'November', 'December',
 ];
 
+
+
 // Ugedagene vises med mandag som første dag.
 const weekdays = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lør', 'Søn'];
 
@@ -223,6 +225,38 @@ export default function App() {
 
   // Gemmer lejrens slutdato som tekst.
   const [campEndDate, setCampEndDate] = useState('');
+
+  // Gemmer hvilken dato brugeren har valgt i datovælgeren.
+  const [datePickerTarget, setDatePickerTarget] = useState<'start' | 'end' | null>(null);
+
+  // Gemmer den måned, der vises i datovælgeren.
+  const [datePickerMonth, setDatePickerMonth] = useState(new Date());
+
+  // Skifter måned i datovælgeren.
+const changeDatePickerMonth = (direction: number) => {
+  setDatePickerMonth((current: Date) =>
+    new Date(
+      current.getFullYear(),
+      current.getMonth() + direction,
+      1
+    )
+  );
+};
+
+// Finder antal dage i den viste måned.
+const datePickerDays = new Date(
+  datePickerMonth.getFullYear(),
+  datePickerMonth.getMonth() + 1,
+  0
+).getDate();
+
+// Finder hvilken ugedag måneden starter på.
+const datePickerStartDay =
+  (new Date(
+    datePickerMonth.getFullYear(),
+    datePickerMonth.getMonth(),
+    1
+  ).getDay() + 6) % 7;
 
   // Gemmer deltagerantallet for hvert hold i lejrformularen.
   const [campParticipants, setCampParticipants] =
@@ -803,6 +837,16 @@ async function removeLeaderFromGroup(leaderId: number) {
                     <TouchableOpacity
                       style={[
                         styles.dateButton,
+                        camps.some((camp) => {
+                          const startDate = parseCampDate(camp.startDate);
+                          const endDate = parseCampDate(camp.endDate);
+
+                          if (!startDate || !endDate) return false;
+
+                          const currentDate = new Date(year, month, day);
+
+                          return currentDate >= startDate && currentDate <= endDate;
+                        }) && styles.campDayButton,
                         isToday(day) && styles.todayButton,
                         isSelected(day) && styles.selectedButton,
                       ]}
@@ -815,6 +859,16 @@ async function removeLeaderFromGroup(leaderId: number) {
                           styles.dateText,
                           isToday(day) && styles.todayText,
                           isSelected(day) && styles.selectedText,
+                          camps.some((camp) => {
+                            const startDate = parseCampDate(camp.startDate);
+                            const endDate = parseCampDate(camp.endDate);
+
+                            if (!startDate || !endDate) return false;
+
+                            const currentDate = new Date(year, month, day);
+
+                            return currentDate >= startDate && currentDate <= endDate;
+                          }) && styles.campDayText,
                         ]}
                       >
                         {day}
@@ -1183,21 +1237,109 @@ async function removeLeaderFromGroup(leaderId: number) {
 
                 {/* Felt til lejrens startdato. */}
                 <Text style={styles.formLabel}>Startdato</Text>
-                <TextInput
+                <TouchableOpacity
                   style={styles.formInput}
-                  placeholder="DD-MM-ÅÅÅÅ"
-                  value={campStartDate}
-                  onChangeText={setCampStartDate}
-                />
+                  onPress={() => {
+                    setDatePickerTarget('start');
+                    setDatePickerMonth(new Date());
+                  }}
+                >
+                  <Text>
+                    {campStartDate || 'Vælg startdato'}
+                  </Text>
+                </TouchableOpacity>
 
                 {/* Felt til lejrens slutdato. */}
                 <Text style={styles.formLabel}>Slutdato</Text>
-                <TextInput
+                <TouchableOpacity
                   style={styles.formInput}
-                  placeholder="DD-MM-ÅÅÅÅ"
-                  value={campEndDate}
-                  onChangeText={setCampEndDate}
-                />
+                  onPress={() => {
+                    setDatePickerTarget('end');
+                    setDatePickerMonth(new Date());
+                  }}
+                >
+                  <Text>
+                    {campEndDate || 'Vælg slutdato'}
+                  </Text>
+                </TouchableOpacity>
+
+                  {/* Kalender til valg af start- eller slutdato. */}
+                  {datePickerTarget !== null && (
+                    <View style={styles.calendarCard}>
+                      <View style={styles.monthHeader}>
+                        <TouchableOpacity
+                          onPress={() => changeDatePickerMonth(-1)}
+                        >
+                          <Text style={styles.monthArrow}>‹</Text>
+                        </TouchableOpacity>
+                        {/* Viser den valgte måned og år. */}
+                        <Text style={styles.monthTitle}>
+                          {monthNames[datePickerMonth.getMonth()]} {datePickerMonth.getFullYear()}
+                        </Text>
+                        { /* Går en måned frem i kalenderen. */}
+                        <TouchableOpacity
+                          onPress={() => changeDatePickerMonth(1)}
+                        >
+                          <Text style={styles.monthArrow}>›</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {/* Viser ugedagene øverst i kalenderen. */}
+                      <View style={styles.calendarGrid}>
+                        {weekdays.map((day) => (
+                          <View key={day} style={styles.dayCell}>
+                            <Text style={styles.weekday}>{day}</Text>
+                          </View>
+                        ))}
+                        {/* Viser alle datoerne i den valgte måned. */}
+                        {Array.from(
+                          { length: datePickerStartDay + datePickerDays },
+                          (_, index) => {
+                            const day = index - datePickerStartDay + 1;
+                            {/* Viser kun datoer, der er inden for den valgte måneds dage. */}
+                            return (
+                              <View key={index} style={styles.dayCell}>
+                                {day > 0 && day <= datePickerDays && (
+                                  <TouchableOpacity
+                                    style={styles.dateButton}
+                                    onPress={() => {
+                                      const selected = new Date(
+                                        datePickerMonth.getFullYear(),
+                                        datePickerMonth.getMonth(),
+                                        day
+                                      );
+                                      {/* Formaterer datoen som DD-MM-YYYY. */}
+                                      const formattedDate = [
+                                        String(selected.getDate()).padStart(2, '0'),
+                                        String(selected.getMonth() + 1).padStart(2, '0'),
+                                        selected.getFullYear(),
+                                      ].join('-');
+                                      {/* Opdaterer start- eller slutdatoen afhængigt af, hvilken knap brugeren trykkede på. */}
+                                      if (datePickerTarget === 'start') {
+                                        setCampStartDate(formattedDate);
+                                      } else {
+                                        setCampEndDate(formattedDate);
+                                      }
+
+                                      setDatePickerTarget(null);
+                                    }}
+                                  >
+                                    <Text style={styles.dateText}>{day}</Text>
+                                  </TouchableOpacity>
+                                )}
+                              </View>
+                            );
+                          }
+                        )}
+                      </View>
+                      {/* Knap til at lukke kalenderen uden at vælge en dato. */}
+                      <TouchableOpacity
+                        onPress={() => setDatePickerTarget(null)}
+                      >
+                        <Text style={styles.backButton}>Luk kalender</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
                 {/* Overskrift til deltagerantallet. */}
                 <Text style={styles.participantHeading}>
                   Deltagerantal pr. hold
@@ -1488,6 +1630,13 @@ const styles = StyleSheet.create({
     fontSize: 38,
     fontWeight: 'bold',
     letterSpacing: 5,
+  },
+  campDayButton: {
+  backgroundColor: '#0055A4',
+  borderRadius: 20,
+  },
+  campDayText: {
+  color: '#FFFFFF',
   },
   headerSubtitle: {
     color: '#FFFFFF',
