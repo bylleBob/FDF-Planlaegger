@@ -1,6 +1,6 @@
 
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -78,12 +78,92 @@ function formatDate(date: Date) {
 }
 
 export default function App() {
+
+  // Adressen til backend-serveren
+  const API_URL = 'http://192.168.1.131:3000';
+
+  // Gemmer grupperne fra databasen.
+  const [groups, setGroups] = useState<any[]>([]);
+
+  // Gemmer den gruppe, brugeren har valgt.
+  const [selectedGroup, setSelectedGroup] = useState('');
+
+  // Gemmer lederne fra den valgte gruppe.
+  const [leaders, setLeaders] = useState<any[]>([]);
+
+  // Gemmer alle ledere fra databasen.
+  const [allLeaders, setAllLeaders] = useState<any[]>([]);
+
+  // Henter grupperne fra databasen.
+  useEffect(() => {
+    const hentGrupper = async () => {
+      try {
+        const response = await fetch(`${API_URL}/groups`);
+        const data = await response.json();
+
+        console.log('Data fra backend:', data);
+
+        setGroups(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error('Fejl ved hentning af grupper:', error);
+      }
+    };
+
+    hentGrupper();
+  }, []);
+
+  // Henter lederne fra den valgte gruppe.
+  useEffect(() => {
+    const hentLedere = async () => {
+      if (!selectedGroup) return;
+
+      try {
+        const gruppe = groups.find(g => g.Name === selectedGroup);
+
+        if (!gruppe) return;
+
+        const response = await fetch(
+          `${API_URL}/groups/${gruppe.GroupId}/leaders`
+        );
+
+        const data = await response.json();
+
+        console.log('Ledere fra backend:', data);
+
+        setLeaders(Array.isArray(data) ? data : []);
+
+      } catch (error) {
+        console.error('Fejl ved hentning af ledere:', error);
+      }
+    };
+
+    hentLedere();
+  }, [selectedGroup, groups]);
+
+  // Henter alle aktive ledere fra databasen.
+  useEffect(() => {
+    const hentAlleLedere = async () => {
+      try {
+        const response = await fetch(`${API_URL}/leaders`);
+        const data = await response.json();
+        setAllLeaders(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error('Fejl ved hentning af alle ledere:', error);
+      }
+    };
+
+    hentAlleLedere();
+  }, []);
+
   // Henter dags dato fra telefonen.
   const today = new Date();
 
   // Holder styr på hvilken side brugeren har åbnet.
   // Mulige værdier er 'home', 'calendar' og 'camps'.
   const [screen, setScreen] = useState('home');
+
+  // Styrer om listen med grupper skal vises.
+  const [showGroups, setShowGroups] = useState(false);
 
   // Holder styr på, om en aktivitet varer én eller flere dage.
   // Én dag er valgt som standard.
@@ -472,14 +552,22 @@ function editActivity(activity: any) {
                 if (item.title === 'Kalender') {
                   setScreen('calendar');
                 }
+
                 // Åbner lejrsiden.
                 else if (item.title === 'Lejre') {
                   setScreen('camps');
                 }
+
                 // Åbner aktivitetssiden.
                 else if (item.title === 'Aktiviteter') {
                   setScreen('activities');
                 }
+
+                // Åbner lederadministrationen.
+                else if (item.title === 'Ledere') {
+                  setScreen('leaders');
+                }
+
                 // De øvrige sider bygges senere.
                 else {
                   alert(`${item.title} bygger vi i næste trin.`);
@@ -635,7 +723,87 @@ function editActivity(activity: any) {
           </View>
         </ScrollView>
 
-      ) : screen === 'camps' ? (
+        ) : screen === 'groups' ? (
+
+        // Viser grupperne fra databasen.
+        <ScrollView contentContainerStyle={styles.content}>
+          <TouchableOpacity onPress={() => setScreen('home')}>
+            <Text style={styles.backButton}>‹ Tilbage til hovedmenu</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.welcome}>Grupper</Text>
+
+           {participantGroups.map((group) => (
+              <TouchableOpacity
+                key={group}
+                style={styles.groupCard}
+                onPress={() => {
+                  setSelectedGroup(group);
+                  setLeaders([]); // Rydder lederlisten, før vi henter nye ledere
+                  setScreen('groupDetails');
+                }}
+              >
+                <Text style={styles.groupName}>{group}</Text>
+              </TouchableOpacity>
+            ))}
+
+          <View style={styles.groupCard}>
+            <Text style={styles.groupName}>Ledere</Text>
+          </View>
+        </ScrollView>
+
+        ) : screen === 'leaders' ? (
+
+        // Viser administrationen af alle ledere.
+        <ScrollView contentContainerStyle={styles.content}>
+          <TouchableOpacity onPress={() => setScreen('home')}>
+            <Text style={styles.backButton}>‹ Tilbage til hovedmenu</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.welcome}>Ledere</Text>
+
+          {allLeaders.length > 0 ? (
+            allLeaders.map((leader) => (
+              <View key={leader.LeaderId} style={styles.groupCard}>
+                <Text style={styles.groupName}>{leader.Name}</Text>
+              </View>
+            ))
+          ) : (
+            <Text style={styles.subtitle}>
+              Der er endnu ingen aktive ledere.
+            </Text>
+          )}
+        </ScrollView>
+        
+        ) : screen === 'groupDetails' ? (
+
+          // Viser oplysninger om den valgte gruppe.
+          <ScrollView contentContainerStyle={styles.content}>
+            <TouchableOpacity onPress={() => setScreen('groups')}>
+              <Text style={styles.backButton}>‹ Tilbage til grupper</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.welcome}>{selectedGroup}</Text>
+
+            <Text style={styles.subtitle}>
+              Ledere tilknyttet gruppen
+            </Text>
+
+            {leaders.length > 0 ? (
+              leaders.map((leader) => (
+                <View key={leader.LeaderId} style={styles.groupCard}>
+                  <Text style={styles.groupName}>{leader.Name}</Text>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.subtitle}>
+                Der er endnu ingen ledere tilknyttet denne gruppe.
+              </Text>
+            )}
+
+          </ScrollView>
+
+        ) : screen === 'camps' ? (
 
         // Lejrens side vises, når brugeren vælger Lejre.
         <ScrollView contentContainerStyle={styles.content}>
@@ -693,6 +861,7 @@ function editActivity(activity: any) {
                         {group}: {camp.participants?.[group] ?? '0'} deltagere
                       </Text>
                     ))}
+                    
                   </View>
 
                   {/* Åbner formularen med den valgte lejrs oplysninger. */}
@@ -1075,9 +1244,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     elevation: 2,
   },
+  groupCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 10,
+    elevation: 2,
+  },
   menuIcon: { fontSize: 29, marginRight: 16 },
   menuText: { flex: 1 },
   menuTitle: { fontSize: 17, fontWeight: 'bold', color: '#173D2A' },
+
+  groupName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#173D2A',
+  },
+
   menuDescription: { fontSize: 13, color: '#718078', marginTop: 4 },
   activityDurationButton: {
     backgroundColor: '#D5DED7',
