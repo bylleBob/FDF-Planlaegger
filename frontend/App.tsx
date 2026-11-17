@@ -88,11 +88,16 @@ export default function App() {
   // Gemmer den gruppe, brugeren har valgt.
   const [selectedGroup, setSelectedGroup] = useState('');
 
+  // Gemmer ID'et på den valgte gruppe.
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+
+
   // Gemmer lederne fra den valgte gruppe.
   const [leaders, setLeaders] = useState<any[]>([]);
 
   // Gemmer alle ledere fra databasen.
   const [allLeaders, setAllLeaders] = useState<any[]>([]);
+  const [newLeaderName, setNewLeaderName] = useState('');
 
   // Henter grupperne fra databasen.
   useEffect(() => {
@@ -146,6 +151,7 @@ export default function App() {
       try {
         const response = await fetch(`${API_URL}/leaders`);
         const data = await response.json();
+        console.log('ALLE LEDERE:', data);
         setAllLeaders(Array.isArray(data) ? data : []);
       } catch (error) {
         console.error('Fejl ved hentning af alle ledere:', error);
@@ -520,6 +526,165 @@ function editActivity(activity: any) {
     setShowCampForm(false);
   }
 
+    // Opretter en ny leder i databasen.
+    async function addLeader() {
+      if (newLeaderName.trim() === '') {
+        Alert.alert('Mangler navn', 'Skriv lederens navn.');
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_URL}/leaders`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ name: newLeaderName.trim() }),
+        });
+
+        if (!response.ok) {
+          throw new Error('Kunne ikke oprette lederen.');
+        }
+
+        const newLeader = await response.json();
+
+        setAllLeaders((currentLeaders) => [
+          ...currentLeaders,
+          newLeader,
+        ]);
+
+        setNewLeaderName('');
+        Alert.alert('Gemt', 'Den nye leder er oprettet.');
+      } catch (error) {
+        console.error('Fejl ved oprettelse af leder:', error);
+        Alert.alert('Fejl', 'Lederen kunne ikke oprettes.');
+      }
+    }
+
+      // Sletter en leder fra databasen.
+  async function deleteLeader(leaderId: number, leaderName: string) {
+    Alert.alert(
+      'Slet leder',
+      `Er du sikker på, at du vil slette ${leaderName}?`,
+      [
+        {
+          text: 'Annuller',
+          style: 'cancel',
+        },
+        {
+          text: 'Slet',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const response = await fetch(
+                `${API_URL}/leaders/${leaderId}`,
+                { method: 'DELETE' }
+              );
+
+              if (!response.ok) {
+                throw new Error('Kunne ikke slette lederen.');
+              }
+
+              setAllLeaders((currentLeaders) =>
+                currentLeaders.filter(
+                  (leader) => leader.LeaderId !== leaderId
+                )
+              );
+
+              Alert.alert('Slettet', `${leaderName} er slettet.`);
+            } catch (error) {
+              console.error('Fejl ved sletning af leder:', error);
+              Alert.alert('Fejl', 'Lederen kunne ikke slettes.');
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  // Henter lederne, der er tilknyttet den valgte gruppe.
+async function loadGroupLeaders(groupId: number) {
+  try {
+    const response = await fetch(
+      `${API_URL}/groups/${groupId}/leaders`
+    );
+
+    if (!response.ok) {
+      throw new Error('Kunne ikke hente gruppens ledere.');
+    }
+
+    const data = await response.json();
+    setLeaders(data);
+  } catch (error) {
+    console.error('Fejl ved hentning af gruppens ledere:', error);
+    Alert.alert('Fejl', 'Kunne ikke hente gruppens ledere.');
+  }
+}
+
+// Tilføjer en leder til den valgte gruppe.
+async function addLeaderToGroup(leaderId: number) {
+  if (selectedGroupId === null) return;
+
+  try {
+    const response = await fetch(
+      `${API_URL}/groups/${selectedGroupId}/leaders`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ leaderId }),
+      }
+    );
+
+    if (!response.ok) {
+      const fejl = await response.text();
+      console.log('Backend fejl ved tilføjelse:', response.status, fejl);
+      throw new Error(fejl);
+    }
+
+    await loadGroupLeaders(selectedGroupId);
+    Alert.alert('Gemt', 'Lederen er tilføjet til gruppen.');
+  } catch (error) {
+    console.error('Fejl ved tilføjelse af leder:', error);
+    Alert.alert('Fejl', 'Lederen kunne ikke tilføjes.');
+  }
+}
+
+// Fjerner en leder fra den valgte gruppe.
+async function removeLeaderFromGroup(leaderId: number) {
+  if (selectedGroupId === null) return;
+
+  Alert.alert(
+    'Fjern leder',
+    'Vil du fjerne lederen fra denne gruppe?',
+    [
+      { text: 'Annuller', style: 'cancel' },
+      {
+        text: 'Fjern',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const response = await fetch(
+              `${API_URL}/groups/${selectedGroupId}/leaders/${leaderId}`,
+              { method: 'DELETE' }
+            );
+
+            if (!response.ok) {
+              throw new Error('Kunne ikke fjerne lederen.');
+            }
+
+            await loadGroupLeaders(selectedGroupId);
+          } catch (error) {
+            console.error('Fejl ved fjernelse af leder:', error);
+            Alert.alert('Fejl', 'Lederen kunne ikke fjernes.');
+          }
+        },
+      },
+    ]
+  );
+}
+
   // Appens visuelle indhold begynder her.
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -566,6 +731,11 @@ function editActivity(activity: any) {
                 // Åbner lederadministrationen.
                 else if (item.title === 'Ledere') {
                   setScreen('leaders');
+                }
+
+                // Åbner indstillingerne.
+                else if (item.title === 'Indstillinger') {
+                  setScreen('settings');
                 }
 
                 // De øvrige sider bygges senere.
@@ -723,6 +893,48 @@ function editActivity(activity: any) {
           </View>
         </ScrollView>
 
+        ) : screen === 'settings' ? (
+
+          // Viser appens indstillinger.
+          <ScrollView contentContainerStyle={styles.content}>
+            <TouchableOpacity onPress={() => setScreen('home')}>
+              <Text style={styles.backButton}>‹ Tilbage til hovedmenu</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.welcome}>Indstillinger</Text>
+
+            <Text style={styles.subtitle}>
+              Vælg hvad du vil administrere.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.groupCard}
+              onPress={() => setScreen('groups')}
+            >
+              <Text style={styles.groupName}>Grupper</Text>
+              <Text style={styles.subtitle}>
+                Administrer grupper og tilknyt ledere.
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.groupCard}
+              onPress={() => setScreen('leaders')}
+            >
+              <Text style={styles.groupName}>Ledere</Text>
+              <Text style={styles.subtitle}>
+                Opret og administrer ledere.
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.groupCard}>
+              <Text style={styles.groupName}>Generelle indstillinger</Text>
+              <Text style={styles.subtitle}>
+                Flere indstillinger kommer senere.
+              </Text>
+            </View>
+          </ScrollView>
+
         ) : screen === 'groups' ? (
 
         // Viser grupperne fra databasen.
@@ -733,19 +945,41 @@ function editActivity(activity: any) {
 
           <Text style={styles.welcome}>Grupper</Text>
 
-           {participantGroups.map((group) => (
-              <TouchableOpacity
-                key={group}
-                style={styles.groupCard}
-                onPress={() => {
-                  setSelectedGroup(group);
-                  setLeaders([]); // Rydder lederlisten, før vi henter nye ledere
-                  setScreen('groupDetails');
-                }}
-              >
-                <Text style={styles.groupName}>{group}</Text>
-              </TouchableOpacity>
-            ))}
+           {participantGroups.map((group) => {
+              const groupId = [
+                '1. Puslinge',
+                '2. Puslinge',
+                '1. Tumlinge',
+                '2. Tumlinge',
+                '1. Pilte',
+                '2. Pilte',
+                '1. Væbnere',
+                '2. Væbnere',
+                '1. Seniorvæbnere',
+                '2. Seniorvæbnere',
+                'Tambourkorps',
+                'Numlinge',
+                'Seniorer',
+                'K nørden',
+                'K Krea',
+              ].indexOf(group) + 1;
+
+              return (
+                <TouchableOpacity
+                  key={group}
+                  style={styles.groupCard}
+                  onPress={() => {
+                    setSelectedGroup(group);
+                    setSelectedGroupId(groupId);
+                    setLeaders([]);
+                    setScreen('groupDetails');
+                    loadGroupLeaders(groupId);
+                  }}
+                >
+                  <Text style={styles.groupName}>{group}</Text>
+                </TouchableOpacity>
+              );
+            })}
 
           <View style={styles.groupCard}>
             <Text style={styles.groupName}>Ledere</Text>
@@ -762,22 +996,38 @@ function editActivity(activity: any) {
 
           <Text style={styles.welcome}>Ledere</Text>
 
-          {allLeaders.length > 0 ? (
-            allLeaders.map((leader) => (
-              <View key={leader.LeaderId} style={styles.groupCard}>
-                <Text style={styles.groupName}>{leader.Name}</Text>
-              </View>
-            ))
-          ) : (
-            <Text style={styles.subtitle}>
-              Der er endnu ingen aktive ledere.
-            </Text>
-          )}
+          <TextInput
+            style={styles.formInput}
+            placeholder="Skriv lederens navn"
+            value={newLeaderName}
+            onChangeText={setNewLeaderName}
+          />
+
+          <TouchableOpacity
+            style={styles.createButton}
+            onPress={addLeader}
+          >
+            <Text style={styles.createButtonText}>Opret leder</Text>
+          </TouchableOpacity>
+
+          {allLeaders.map((leader) => (
+            <View key={leader.LeaderId} style={styles.groupCard}>
+              <Text style={styles.groupName}>{leader.Name}</Text>
+
+              <TouchableOpacity
+                onPress={() => deleteLeader(leader.LeaderId, leader.Name)}
+              >
+                <Text style={{ color: 'red', marginTop: 8 }}>
+                  Slet leder
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ))}
         </ScrollView>
         
         ) : screen === 'groupDetails' ? (
 
-          // Viser oplysninger om den valgte gruppe.
+          // Viser oplysninger og lederadministration for gruppen.
           <ScrollView contentContainerStyle={styles.content}>
             <TouchableOpacity onPress={() => setScreen('groups')}>
               <Text style={styles.backButton}>‹ Tilbage til grupper</Text>
@@ -793,6 +1043,14 @@ function editActivity(activity: any) {
               leaders.map((leader) => (
                 <View key={leader.LeaderId} style={styles.groupCard}>
                   <Text style={styles.groupName}>{leader.Name}</Text>
+
+                  <TouchableOpacity
+                    onPress={() => removeLeaderFromGroup(leader.LeaderId)}
+                  >
+                    <Text style={{ color: 'red', marginTop: 8 }}>
+                      Fjern fra gruppen
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               ))
             ) : (
@@ -801,6 +1059,29 @@ function editActivity(activity: any) {
               </Text>
             )}
 
+            <Text style={styles.subtitle}>
+              Tilføj leder til gruppen
+            </Text>
+
+            {allLeaders
+              .filter(
+                (leader) =>
+                  !leaders.some(
+                    (groupLeader) =>
+                      groupLeader.LeaderId === leader.LeaderId
+                  )
+              )
+              .map((leader) => (
+                <TouchableOpacity
+                  key={leader.LeaderId}
+                  style={styles.groupCard}
+                  onPress={() => addLeaderToGroup(leader.LeaderId)}
+                >
+                  <Text style={styles.groupName}>
+                    + {leader.Name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
           </ScrollView>
 
         ) : screen === 'camps' ? (
