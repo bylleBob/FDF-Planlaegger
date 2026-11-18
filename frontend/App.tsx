@@ -11,6 +11,7 @@ import {
   TextInput,
   Alert,
 } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 // Menuens punkter på appens forside.
 const menuItems = [
@@ -182,6 +183,42 @@ export default function App() {
 
   // Gemmer aktivitetens slutdato.
   const [activityEndDate, setActivityEndDate] = useState('');
+
+  // Styrer hvilken dato brugeren har valgt i datovælgeren for aktiviteter.
+  const [activityTimePickerTarget, setActivityTimePickerTarget] =
+  useState<'start' | 'end' | null>(null);
+
+  // Styrer hvilken dato brugeren har valgt i datovælgeren for aktiviteter.
+  const [activityDatePickerTarget, setActivityDatePickerTarget] = useState<'start' | 'end' | null>(null);
+
+  // Gemmer den måned, der vises i datovælgeren for aktiviteter.
+  const [activityDatePickerMonth, setActivityDatePickerMonth] = useState(new Date());
+
+  // Skifter måned i aktivitetens datovælger.
+  const changeActivityDatePickerMonth = (direction: number) => {
+    setActivityDatePickerMonth((current: Date) =>
+      new Date(
+        current.getFullYear(),
+        current.getMonth() + direction,
+        1
+      )
+    );
+  };
+
+  // Finder antal dage i den viste måned.
+  const activityDatePickerDays = new Date(
+    activityDatePickerMonth.getFullYear(),
+    activityDatePickerMonth.getMonth() + 1,
+    0
+  ).getDate();
+
+  // Finder hvilken ugedag måneden starter på.
+  const activityDatePickerStartDay =
+    (new Date(
+      activityDatePickerMonth.getFullYear(),
+      activityDatePickerMonth.getMonth(),
+      1
+    ).getDay() + 6) % 7;
 
   // Gemmer navnet på aktiviteten.
   const [activityName, setActivityName] = useState('');
@@ -1503,21 +1540,56 @@ async function removeLeaderFromGroup(leaderId: number) {
           />
           {/* Felt til aktivitetens starttidspunkt. */}
           <Text style={styles.formLabel}>Starttidspunkt</Text>
-          <TextInput
+          <TouchableOpacity
             style={styles.formInput}
-            placeholder="F.eks. 10:00"
-            value={activityStartTime}
-            onChangeText={setActivityStartTime}
-          />
+            onPress={() => setActivityTimePickerTarget('start')}
+          >
+            <Text>{activityStartTime || 'Vælg starttidspunkt'}</Text>
+          </TouchableOpacity>
 
           {/* Felt til aktivitetens sluttidspunkt. */}
           <Text style={styles.formLabel}>Sluttidspunkt</Text>
-          <TextInput
+          <TouchableOpacity
             style={styles.formInput}
-            placeholder="F.eks. 12:00"
-            value={activityEndTime}
-            onChangeText={setActivityEndTime}
-          />
+            onPress={() => setActivityTimePickerTarget('end')}
+          >
+            <Text>{activityEndTime || 'Vælg sluttidspunkt'}</Text>
+          </TouchableOpacity>
+
+          {/* Tidsvælger til valg af timer og minutter. */}
+          {activityTimePickerTarget !== null && (
+            <DateTimePicker
+              value={(() => {
+                const time =
+                  activityTimePickerTarget === 'start'
+                    ? activityStartTime || '10:00'
+                    : activityEndTime || '12:00';
+
+                const [hours, minutes] = time.split(':').map(Number);
+                const pickerTime = new Date();
+                pickerTime.setHours(hours, minutes, 0, 0);
+                return pickerTime;
+              })()}
+              mode="time"
+              display="clock"
+              is24Hour={true}
+              onChange={(event, selectedTime) => {
+                if (event.type === 'set' && selectedTime) {
+                  const hours = String(selectedTime.getHours()).padStart(2, '0');
+                  const minutes = String(selectedTime.getMinutes()).padStart(2, '0');
+                  const time = `${hours}:${minutes}`;
+
+                  if (activityTimePickerTarget === 'start') {
+                    setActivityStartTime(time);
+                  } else {
+                    setActivityEndTime(time);
+                  }
+                }
+
+                setActivityTimePickerTarget(null);
+              }}
+            />
+          )}
 
           {/* Felt til stedet, hvor aktiviteten foregår. */}
           <Text style={styles.formLabel}>Sted</Text>
@@ -1562,24 +1634,113 @@ async function removeLeaderFromGroup(leaderId: number) {
 
           {/* Felt til aktivitetens startdato. */}
           <Text style={styles.formLabel}>Startdato</Text>
-          <TextInput
+          <TouchableOpacity
             style={styles.formInput}
-            placeholder="DD-MM-ÅÅÅÅ"
-            value={activityStartDate}
-            onChangeText={setActivityStartDate}
-          />
+            onPress={() => {
+              setActivityDatePickerTarget('start');
+              setActivityDatePickerMonth(new Date());
+            }}
+          >
+            <Text>
+              {activityStartDate || 'Vælg startdato'}
+            </Text>
+          </TouchableOpacity>
 
           {/* Slutdato vises kun, hvis flere dage er valgt. */}
           {activityDuration === 'multiple' && (
             <>
               <Text style={styles.formLabel}>Slutdato</Text>
-              <TextInput
+              <TouchableOpacity
                 style={styles.formInput}
-                placeholder="DD-MM-ÅÅÅÅ"
-                value={activityEndDate}
-                onChangeText={setActivityEndDate}
-              />
+                onPress={() => {
+                  setActivityDatePickerTarget('end');
+                  setActivityDatePickerMonth(new Date());
+                }}
+              >
+                <Text>
+                  {activityEndDate || 'Vælg slutdato'}
+                </Text>
+              </TouchableOpacity>
             </>
+          )}
+
+          {/* Kalender til valg af aktivitetens dato. */}
+          {activityDatePickerTarget !== null && (
+            <View style={styles.datePickerContainer}>
+              <View style={styles.datePickerHeader}>
+                <TouchableOpacity
+                  onPress={() => changeActivityDatePickerMonth(-1)}
+                >
+                  <Text style={styles.datePickerArrow}>‹</Text>
+                </TouchableOpacity>
+
+                <Text style={styles.datePickerTitle}>
+                  {activityDatePickerMonth.toLocaleDateString('da-DK', {
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </Text>
+
+                <TouchableOpacity
+                  onPress={() => changeActivityDatePickerMonth(1)}
+                >
+                  <Text style={styles.datePickerArrow}>›</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.datePickerGrid}>
+                {weekdays.map((day) => (
+                  <Text key={day} style={styles.datePickerWeekday}>
+                    {day}
+                  </Text>
+                ))}
+
+                {Array.from(
+                  { length: activityDatePickerStartDay },
+                  (_, index) => (
+                    <View key={`empty-${index}`} style={styles.datePickerDay} />
+                  )
+                )}
+
+                {Array.from(
+                  { length: activityDatePickerDays },
+                  (_, index) => {
+                    const day = index + 1;
+
+                    return (
+                      <TouchableOpacity
+                        key={day}
+                        style={styles.datePickerDay}
+                        onPress={() => {
+                          const selectedDate =
+                            `${String(day).padStart(2, '0')}-` +
+                            `${String(activityDatePickerMonth.getMonth() + 1).padStart(2, '0')}-` +
+                            `${activityDatePickerMonth.getFullYear()}`;
+
+                          if (activityDatePickerTarget === 'start') {
+                            setActivityStartDate(selectedDate);
+                          } else {
+                            setActivityEndDate(selectedDate);
+                          }
+
+                          setActivityDatePickerTarget(null);
+                        }}
+                      >
+                        <Text style={styles.datePickerDayText}>
+                          {day}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  }
+                )}
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setActivityDatePickerTarget(null)}
+              >
+                <Text style={styles.datePickerClose}>Luk kalender</Text>
+              </TouchableOpacity>
+            </View>
           )}
 
           {/* Felt til beskrivelse af aktiviteten. */}
@@ -1904,5 +2065,62 @@ const styles = StyleSheet.create({
     padding: 8,
     width: 75,
     textAlign: 'center',
+  },
+  // Styles til datovælgeren.
+  datePickerContainer: {
+    backgroundColor: '#f2f2f2',
+    padding: 12,
+    borderRadius: 10,
+    marginTop: 10,
+    marginBottom: 15,
+  },
+  // Headeren i datovælgeren med måned og år samt pile til at skifte måned.
+  datePickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  // Pile til at skifte måned i datovælgeren.
+  datePickerArrow: {
+    fontSize: 28,
+    color: '#0055A4',
+    paddingHorizontal: 12,
+  },
+  // Overskriften med den valgte måned og år i datovælgeren.
+  datePickerTitle: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    textTransform: 'capitalize',
+  },
+  // Gitteret med ugedage og datoer i datovælgeren.
+  datePickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  // Ugedagene øverst i datovælgeren.
+  datePickerWeekday: {
+    width: '14.28%',
+    textAlign: 'center',
+    fontWeight: 'bold',
+    paddingVertical: 8,
+  },
+  // Hver enkelt dag i datovælgeren.
+  datePickerDay: {
+    width: '14.28%',
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  // Teksten for hver dag i datovælgeren.
+  datePickerDayText: {
+    fontSize: 15,
+  },
+  // Knap til at lukke datovælgeren uden at vælge en dato.
+  datePickerClose: {
+    color: '#0055A4',
+    textAlign: 'center',
+    fontWeight: 'bold',
+    marginTop: 12,
   },
 });
