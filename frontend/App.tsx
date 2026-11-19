@@ -80,6 +80,7 @@ function formatDate(date: Date) {
   return `${date.getDate()}. ${monthNames[date.getMonth()]} ${date.getFullYear()}`;
 }
 
+//  
 export default function App() {
 
   // Adressen til backend-serveren
@@ -162,6 +163,51 @@ export default function App() {
     };
 
     hentAlleLedere();
+  }, []);
+
+  // Henter alle lejre fra databasen.
+  useEffect(() => {
+    const hentLejre = async () => {
+      try {
+        const response = await fetch(`${API_URL}/camps`);
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.details || data.error || 'Kunne ikke hente lejre');
+        }
+
+        console.log('Lejre fra databasen:', data);
+
+        setCamps(Array.isArray(data) ? data : []);
+
+      } catch (error) {
+        console.error('Fejl ved hentning af lejre:', error);
+      }
+    };
+
+    hentLejre();
+  }, []);
+
+  // Henter alle aktiviteter fra databasen.
+  useEffect(() => {
+    const hentAktiviteter = async () => {
+      try {
+        const response = await fetch(`${API_URL}/activities`);
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.details || data.error || 'Kunne ikke hente aktiviteter');
+        }
+
+        console.log('Aktiviteter fra databasen:', data);
+
+        setActivities(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error('Fejl ved hentning af aktiviteter:', error);
+      }
+    };
+    hentAktiviteter();
+
   }, []);
 
   // Henter dags dato fra telefonen.
@@ -296,7 +342,7 @@ const datePickerStartDay =
   ).getDay() + 6) % 7;
 
   // Gemmer deltagerantallet for hvert hold i lejrformularen.
-  const [campParticipants, setCampParticipants] =
+  const [campParticipants, setCampParticipants] = 
   useState<ParticipantCounts>({ ...emptyParticipantCounts });
   
   // Gemmer alle oprettede lejre og deltagerantallet for hvert hold.
@@ -537,65 +583,93 @@ function editActivity(activity: any) {
 
 // Kontrollerer oplysningerne og gemmer en ny lejr.
 // Gemmer en ny lejr eller opdaterer en eksisterende lejr.
-  function saveCamp() {
-    // Kontrollerer at alle felter er udfyldt.
-    if (
-      campName.trim() === '' ||
-      campStartDate.trim() === '' ||
-      campEndDate.trim() === ''
-    ) {
-      alert('Udfyld venligst lejrens navn, startdato og slutdato.');
-      return;
-    }
 
-    if (editingCampId !== null) {
-      // Opdaterer den lejr, som brugeren er i gang med at redigere.
-      setCamps((currentCamps) =>
-        currentCamps.map((camp) =>
-          camp.id === editingCampId
-            ? {
-                ...camp,
-                name: campName.trim(),
-                startDate: campStartDate.trim(),
-                endDate: campEndDate.trim(),
+async function saveCamp() {
+  // Kontrollerer at alle felter er udfyldt.
+  if (
+    campName.trim() === '' ||
+    campStartDate.trim() === '' ||
+    campEndDate.trim() === ''
+  ) {
+    alert('Udfyld venligst lejrens navn, startdato og slutdato.');
+    return;
+  }
 
-                // Opdaterer deltagerantallet for hvert hold.
-                participants: { ...campParticipants },
-              }
-            : camp
-        )
-      );
+  const isEditing = editingCampId !== null;
 
-      alert('Lejren er blevet opdateret!');
-    } else {
-      // Opretter en helt ny lejr.
-      setCamps((currentCamps) => [
-        ...currentCamps,
-        {
-            id: Date.now(),
-            name: campName.trim(),
-            startDate: campStartDate.trim(),
-            endDate: campEndDate.trim(),
+  // Samler lejrens oplysninger.
+  const campData = {
+    name: campName.trim(),
+    startDate: campStartDate.trim(),
+    endDate: campEndDate.trim(),
+    participants: { ...campParticipants },
+    isAnnualRecurring: false,
+  };
 
-            // Gemmer deltagerantallene, som brugeren har indtastet.
-            participants: { ...campParticipants  },
+  try {
+    // Gemmer eller opdaterer lejren i SQL Server.
+    const response = await fetch(
+      isEditing
+        ? `${API_URL}/camps/${editingCampId}`
+        : `${API_URL}/camps`,
+      {
+        method: isEditing ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
         },
-      ]);
+        body: JSON.stringify(campData),
+      }
+    );
 
-      alert('Lejren er blevet oprettet!');
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.details || result.error || 'Kunne ikke gemme lejren');
     }
+
+    // Henter alle lejre fra databasen igen.
+    const campsResponse = await fetch(`${API_URL}/camps`);
+
+    if (!campsResponse.ok) {
+      throw new Error('Lejren blev gemt, men kunne ikke hente lejrlisten.');
+    }
+
+    const savedCamps = await campsResponse.json();
+
+    // Opdaterer appens liste med de gemte lejre.
+    setCamps(savedCamps);
+
+    alert(isEditing
+      ? 'Lejren er blevet opdateret!'
+      : 'Lejren er blevet oprettet!'
+    );
 
     // Rydder formularens felter.
     setCampName('');
+    // Rydder startdatoen.
     setCampStartDate('');
+    // Rydder slutdatoen.
     setCampEndDate('');
+    // Nulstiller deltagerantallet for alle hold.
+    setCampParticipants({ ...emptyParticipantCounts });
 
     // Nulstiller redigeringstilstanden.
     setEditingCampId(null);
 
     // Lukker formularen.
     setShowCampForm(false);
+
+  } catch (error) {
+    console.error('Fejl ved gemning af lejr:', error);
+    // Viser en fejlbesked til brugeren.
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Der opstod en fejl ved gemning af lejren.'
+    );
   }
+}
+
 
     // Opretter en ny leder i databasen.
     async function addLeader() {

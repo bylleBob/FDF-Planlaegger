@@ -36,8 +36,11 @@ app.get('/groups', async (req, res) => {
 
     } catch (error) {
         console.error('Fejl ved hentning af grupper:', error);
+
         res.status(500).json({
-            error: 'Kunne ikke hente grupper'
+            error: 'Kunne ikke hente grupper',
+            details: error.message,
+            code: error.code
         });
     }
 });
@@ -295,7 +298,7 @@ app.get('/groups/:id/leaders', async (req, res) => {
             `);
 
         res.json(result.recordset);
-
+                
     } catch (error) {
         console.error('Fejl ved hentning af ledere:', error);
         res.status(500).json({
@@ -304,8 +307,364 @@ app.get('/groups/:id/leaders', async (req, res) => {
     }
 });
 
+
+// Henter alle aktiviteter fra databasen.
+app.get('/activities', async (req, res) => {
+    try {
+        const pool = await connectToDatabase();
+
+        const result = await pool.request().query(`
+            SELECT
+                ActivityId AS id,
+                Name AS name,
+                CONVERT(varchar(10), StartDate, 105) AS startDate,
+                CONVERT(varchar(10), EndDate, 105) AS endDate,
+                CONVERT(varchar(5), StartTime, 108) AS startTime,
+                CONVERT(varchar(5), EndTime, 108) AS endTime,
+                Location AS location,
+                Description AS description
+            FROM Activities
+            ORDER BY StartDate, StartTime
+        `);
+
+        res.json(result.recordset);
+    } catch (error) {
+        console.error('Fejl ved hentning af aktiviteter:', error);
+        res.status(500).json({
+            error: 'Kunne ikke hente aktiviteter',
+            details: error.message
+        });
+    }
+});
+
+
 // Vælger porten til backend-serveren
 const PORT = process.env.PORT || 3000;
+
+
+// Hjælpefunktion: Gemmer deltagerantallene for en lejr.
+async function gemLejrDeltagerantal(transaction, campId, participants) {
+    const sql = require('mssql');
+
+    for (const [groupName, rawCount] of Object.entries(participants || {})) {
+        const count = Number(rawCount);
+
+        if (!Number.isInteger(count) || count < 0) {
+            throw new Error(`Ugyldigt deltagerantal for ${groupName}`);
+        }
+
+        const result = await new sql.Request(transaction)
+            .input('campId', sql.Int, campId)
+            .input('groupName', sql.NVarChar(255), groupName)
+            .input('count', sql.Int, count)
+            .query(`
+                INSERT INTO CampGroupCounts
+                    (CampId, GroupId, ParticipantCount)
+                SELECT @campId, GroupId, @count
+                FROM Groups
+                WHERE Name = @groupName
+                AND IsParticipantGroup = 1
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            throw new Error(`Gruppen "${groupName}" findes ikke i databasen`);
+        }
+    }
+}
+
+
+// Henter alle lejre fra databasen.
+app.get('/camps', async (req, res) => {
+    try {
+        const sql = require('mssql');
+        const pool = await connectToDatabase();
+
+        const campsResult = await pool.request().query(`
+            SELECT
+                CampId AS id,
+                Name AS name,
+                CONVERT(varchar(10), StartDate, 105) AS startDate,
+                CONVERT(varchar(10), EndDate, 105) AS endDate,
+                IsAnnualRecurring AS isAnnualRecurring
+            FROM Camps
+            ORDER BY StartDate
+        `);
+
+        const countsResult = await pool.request().query(`
+            SELECT
+                CampGroupCounts.CampId,
+                Groups.Name AS GroupName,
+                CampGroupCounts.ParticipantCount
+            FROM CampGroupCounts
+            INNER JOIN Groups
+                ON CampGroupCounts.GroupId = Groups.GroupId
+        `);
+
+        const participantsByCamp = {};
+
+        for (const row of countsResult.recordset) {
+            if (!participantsByCamp[row.CampId]) {
+                participantsByCamp[row.CampId] = {};
+            }
+
+            participantsByCamp[row.CampId][row.GroupName] =
+                String(row.ParticipantCount);
+        }
+
+        const camps = campsResult.recordset.map(camp => ({
+            ...camp,
+            participants: participantsByCamp[camp.id] || {}
+        }));
+
+        res.json(camps);
+
+    } catch (error) {
+        console.error('Fejl ved hentning af lejre:', error);
+        res.status(500).json({
+            error: 'Kunne ikke hente lejre',
+            details: error.message
+        });
+    }
+});
+
+
+// Opretter en ny lejr i databasen.
+app.post('/camps', async (req, res) => {
+    const sql = require('mssql');
+    let transaction;
+
+    try {
+        const { name, startDate, endDate, participants } = req.body;
+
+        if (
+            !name ||
+            !String(name).trim() ||
+            !/^\d{2}-\d{2}-\d{4}$/.test(startDate || '') ||
+            !/^\d{2}-\d{2}-\d{4}$/.test(endDate || '')
+        ) {
+            return res.status(400).json({
+                error: 'Lejrens navn og datoer skal udfyldes korrekt'
+            });
+        }
+
+        const pool = await connectToDatabase();
+        transaction = new sql.Transaction(pool);
+        await transaction.begin();
+
+        const result = await new sql.Request(transaction)
+            .input('name', sql.NVarChar(255), String(name).trim())
+            .input('startDate', sql.VarChar(10), startDate)
+            .input('endDate', sql.VarChar(10), endDate)
+            .input(
+                'isAnnualRecurring',
+                sql.Bit,
+                req.body.isAnnualRecurring === true
+            )
+            .query(`
+                INSERT INTO Camps
+                    (Name, StartDate, EndDate, IsAnnualRecurring, CreatedAt)
+                OUTPUT INSERTED.CampId
+                VALUES (
+                    @name,
+                    CONVERT(date, @startDate, 105),
+                    CONVERT(date, @endDate, 105),
+                    @isAnnualRecurring,
+                    SYSDATETIME()
+                )
+            `);
+
+        const campId = result.recordset[0].CampId;
+
+        await gemLejrDeltagerantal(
+            transaction,
+            campId,
+            participants
+        );
+
+        await transaction.commit();
+
+        res.status(201).json({
+            message: 'Lejren er oprettet',
+            id: campId
+        });
+
+    } catch (error) {
+        if (transaction) {
+            try {
+                await transaction.rollback();
+            } catch (rollbackError) {
+                console.error('Fejl ved rollback:', rollbackError);
+            }
+        }
+
+        console.error('Fejl ved oprettelse af lejr:', error);
+
+        res.status(500).json({
+            error: 'Kunne ikke oprette lejr',
+            details: error.message
+        });
+    }
+});
+
+
+// Opdaterer en eksisterende lejr.
+app.put('/camps/:id', async (req, res) => {
+    const sql = require('mssql');
+    let transaction;
+
+    try {
+        const campId = Number(req.params.id);
+        const { name, startDate, endDate, participants } = req.body;
+
+        if (
+            !Number.isInteger(campId) ||
+            !name ||
+            !String(name).trim() ||
+            !/^\d{2}-\d{2}-\d{4}$/.test(startDate || '') ||
+            !/^\d{2}-\d{2}-\d{4}$/.test(endDate || '')
+        ) {
+            return res.status(400).json({
+                error: 'Lejrens oplysninger er ugyldige'
+            });
+        }
+
+        const pool = await connectToDatabase();
+        transaction = new sql.Transaction(pool);
+        await transaction.begin();
+
+        const result = await new sql.Request(transaction)
+            .input('campId', sql.Int, campId)
+            .input('name', sql.NVarChar(255), String(name).trim())
+            .input('startDate', sql.VarChar(10), startDate)
+            .input('endDate', sql.VarChar(10), endDate)
+            .input(
+                'isAnnualRecurring',
+                sql.Bit,
+                req.body.isAnnualRecurring === true
+            )
+            .query(`
+                UPDATE Camps
+                SET
+                    Name = @name,
+                    StartDate = CONVERT(date, @startDate, 105),
+                    EndDate = CONVERT(date, @endDate, 105),
+                    IsAnnualRecurring = @isAnnualRecurring
+                WHERE CampId = @campId
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            await transaction.rollback();
+            return res.status(404).json({
+                error: 'Lejren blev ikke fundet'
+            });
+        }
+
+        await new sql.Request(transaction)
+            .input('campId', sql.Int, campId)
+            .query(`
+                DELETE FROM CampGroupCounts
+                WHERE CampId = @campId
+            `);
+
+        await gemLejrDeltagerantal(
+            transaction,
+            campId,
+            participants
+        );
+
+        await transaction.commit();
+
+        res.json({
+            message: 'Lejren er opdateret'
+        });
+
+    } catch (error) {
+        if (transaction) {
+            try {
+                await transaction.rollback();
+            } catch (rollbackError) {
+                console.error('Fejl ved rollback:', rollbackError);
+            }
+        }
+
+        console.error('Fejl ved opdatering af lejr:', error);
+
+        res.status(500).json({
+            error: 'Kunne ikke opdatere lejr',
+            details: error.message
+        });
+    }
+});
+
+
+// Sletter en lejr fra databasen.
+app.delete('/camps/:id', async (req, res) => {
+    const sql = require('mssql');
+    let transaction;
+
+    try {
+        const campId = Number(req.params.id);
+
+        if (!Number.isInteger(campId)) {
+            return res.status(400).json({
+                error: 'Ugyldigt lejr-ID'
+            });
+        }
+
+        const pool = await connectToDatabase();
+        transaction = new sql.Transaction(pool);
+        await transaction.begin();
+
+        const existingCamp = await new sql.Request(transaction)
+            .input('campId', sql.Int, campId)
+            .query(`
+                SELECT CampId
+                FROM Camps
+                WHERE CampId = @campId
+            `);
+
+        if (existingCamp.recordset.length === 0) {
+            await transaction.rollback();
+            return res.status(404).json({
+                error: 'Lejren blev ikke fundet'
+            });
+        }
+
+        await new sql.Request(transaction)
+            .input('campId', sql.Int, campId)
+            .query(`
+                DELETE FROM CampGroupCounts
+                WHERE CampId = @campId;
+
+                DELETE FROM Camps
+                WHERE CampId = @campId;
+            `);
+
+        await transaction.commit();
+
+        res.json({
+            message: 'Lejren er slettet'
+        });
+
+    } catch (error) {
+        if (transaction) {
+            try {
+                await transaction.rollback();
+            } catch (rollbackError) {
+                console.error('Fejl ved rollback:', rollbackError);
+            }
+        }
+
+        console.error('Fejl ved sletning af lejr:', error);
+
+        res.status(500).json({
+            error: 'Kunne ikke slette lejr',
+            details: error.message
+        });
+    }
+});
+
+console.log('TEST: Activities-route er registreret');
 
 // Starter backend-serveren
 app.listen(PORT, '0.0.0.0', () => {
