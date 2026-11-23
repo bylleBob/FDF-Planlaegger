@@ -1,3 +1,4 @@
+
 // Importerer SQL Server-driveren
 const sql = require('mssql');
 const path = require('path');
@@ -29,29 +30,48 @@ const config = {
         encrypt: false,
         trustServerCertificate: true
     },
+    pool: {
+        max: 10,
+        min: 0,
+        idleTimeoutMillis: 30000
+    },
     connectionTimeout: 30000,
     requestTimeout: 30000
 };
 
 // Funktion til at forbinde til databasen
 let pool;
+let poolPromise;
 
 async function connectToDatabase() {
-    try {
-        if (pool && pool.connected) {
-            return pool;
-        }
-
-        pool = await new sql.ConnectionPool(config).connect();
-
-        console.log('Forbindelse til FDFPlanlaegger lykkedes!');
-
+    // Genbruger en eksisterende forbindelse
+    if (pool && pool.connected) {
         return pool;
-    } catch (error) {
-        console.error('Fejl ved forbindelse til databasen:', error);
-        pool = null;
-        throw error;
     }
+
+    // Venter på en forbindelse, der allerede er ved at blive oprettet
+    if (poolPromise) {
+        return poolPromise;
+    }
+
+    // Opretter kun én forbindelsespulje
+    pool = new sql.ConnectionPool(config);
+
+    poolPromise = pool.connect()
+        .then((connectedPool) => {
+            console.log('Forbindelse til FDFPlanlaegger lykkedes!');
+            return connectedPool;
+        })
+        .catch((error) => {
+            console.error('Fejl ved forbindelse til databasen:', error);
+            pool = null;
+            throw error;
+        })
+        .finally(() => {
+            poolPromise = null;
+        });
+
+    return poolPromise;
 }
 
 // Gør forbindelsesfunktionen tilgængelig for andre filer

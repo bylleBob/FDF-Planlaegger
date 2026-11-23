@@ -216,7 +216,7 @@ export default function App() {
   // Holder styr på hvilken side brugeren har åbnet.
   // Mulige værdier er 'home', 'calendar' og 'camps'.
   const [screen, setScreen] = useState('home');
-
+  
   // Styrer om listen med grupper skal vises.
   const [showGroups, setShowGroups] = useState(false);
 
@@ -373,7 +373,7 @@ const datePickerStartDay =
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
 
-  // Skifter til forrige eller næste måned.
+  // Skifter til forrige eller næste måned.r
   function changeMonth(direction: number) {
     const next = new Date(year, month + direction, 1);
     setMonth(next.getMonth());
@@ -484,21 +484,22 @@ function deleteCamp(campId: number) {
   );
 }
 
-// Gemmer en ny aktivitet på listen.
-const saveActivity = () => {
+// Gemmer en ny aktivitet eller opdaterer en eksisterende aktivitet.
+const saveActivity = async () => {
   // Kontrollerer, at aktiviteten har et navn.
   if (!activityName.trim()) {
     Alert.alert('Mangler navn', 'Du skal give aktiviteten et navn.');
     return;
   }
 
-  // Opretter et nyt aktivitetsobjekt med alle oplysninger.
-  const newActivity = {
-    id: Date.now().toString(),
+  // Samler aktivitetens oplysninger.
+  const activityData = {
     name: activityName,
     duration: activityDuration,
     startDate: activityStartDate,
-    endDate: activityDuration === 'multiple' ? activityEndDate : activityStartDate,
+    endDate: activityDuration === 'multiple'
+      ? activityEndDate
+      : activityStartDate,
     startTime: activityStartTime,
     endTime: activityEndTime,
     location: activityLocation,
@@ -506,33 +507,51 @@ const saveActivity = () => {
     groups: activityGroups,
   };
 
-  // Opdaterer en eksisterende aktivitet eller opretter en ny.
-  if (editingActivityId !== null) {
-    setActivities((currentActivities) =>
-      currentActivities.map((activity) =>
-        activity.id === editingActivityId
-          ? { ...newActivity, id: editingActivityId }
-          : activity
-      )
+  try {
+    // Gemmer aktiviteten i databasen.
+    const response = await fetch(`${API_URL}/activities`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(activityData),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.details || result.error || 'Kunne ikke gemme aktiviteten.'
+      );
+    }
+
+    // Henter aktiviteternes opdaterede liste fra databasen.
+    const activitiesResponse = await fetch(`${API_URL}/activities`);
+
+    if (!activitiesResponse.ok) {
+      throw new Error('Aktiviteten blev gemt, men listen kunne ikke hentes.');
+    }
+
+    const savedActivities = await activitiesResponse.json();
+
+    // Opdaterer listen med aktiviteter fra databasen.
+    setActivities(savedActivities);
+
+    // Nulstiller formularen.
+    setEditingActivityId(null);
+    setScreen('activities');
+
+    Alert.alert('Gemt', 'Aktiviteten er gemt.');
+  } catch (error: any) {
+    console.error('Fejl ved gemning af aktivitet:', error);
+    Alert.alert(
+      'Fejl',
+      error.message || 'Aktiviteten kunne ikke gemmes.'
     );
-  } else {
-    setActivities((currentActivities) => [
-      ...currentActivities,
-      newActivity,
-    ]);
   }
-
-// Nulstiller redigeringstilstanden.
-setEditingActivityId(null);
-
-  // Giver besked om, at aktiviteten er gemt.
-  Alert.alert(
-    'Aktivitet gemt',
-    editingActivityId !== null
-      ? 'Aktiviteten er blevet opdateret.'
-      : 'Aktiviteten er nu oprettet.'
-  );
 };
+
+
 
 // Spørger brugeren, før en aktivitet slettes.
 function deleteActivity(activityId: string) {
@@ -540,21 +559,58 @@ function deleteActivity(activityId: string) {
     'Slet aktivitet',
     'Er du sikker på, at du vil slette denne aktivitet?',
     [
+      // Brugeren kan fortryde sletningen.
       {
-        // Giver mulighed for at fortryde.
         text: 'Annuller',
         style: 'cancel',
       },
+      // Sletter aktiviteten, hvis brugeren bekræfter.
       {
-        // Sletter aktiviteten, hvis brugeren bekræfter.
         text: 'Slet',
         style: 'destructive',
-        onPress: () => {
-          setActivities((currentActivities) =>
-            currentActivities.filter(
-              (activity) => activity.id !== activityId
-            )
-          );
+        onPress: async () => {
+          try {
+            console.log('ID der forsøges slettet:', activityId);
+            const response = await fetch(
+              `${API_URL}/activities/${activityId}`,
+              {
+                method: 'DELETE',
+              }
+            );
+            
+            const responseText = await response.text();
+
+            console.log('HTTP-status:', response.status);
+            console.log('Backend-svar:', responseText);
+
+            let data;
+
+            try {
+                data = JSON.parse(responseText);
+            } catch {
+                throw new Error('Backend returnerede ikke JSON. Se svaret i Expo-terminalen.');
+            }
+
+            // Tjekker om sletningen lykkedes.
+            if (!response.ok) {
+              throw new Error(
+                data.details || data.error || 'Aktiviteten kunne ikke slettes'
+              );
+            }
+          
+            // Henter den opdaterede liste fra databasen.
+            const activitiesResponse = await fetch(`${API_URL}/activities`);
+            const savedActivities = await activitiesResponse.json();
+
+            if (!activitiesResponse.ok) {
+              throw new Error('Aktiviteten blev slettet, men listen kunne ikke opdateres.');
+            }
+            // Opdaterer appens liste med de gemte aktiviteter.
+            setActivities(savedActivities);
+          } catch (error: any) {
+            console.error('Fejl ved sletning af aktivitet:', error);
+            Alert.alert('Fejl', error.message || 'Aktiviteten kunne ikke slettes.');
+          }
         },
       },
     ]
@@ -563,22 +619,20 @@ function deleteActivity(activityId: string) {
 
 // Åbner en eksisterende aktivitet, så den kan redigeres.
 function editActivity(activity: any) {
-  // Gemmer ID'et på aktiviteten, der redigeres.
-  setEditingActivityId(activity.id);
+  // Gemmer det rigtige ID fra databasen.
+  setEditingActivityId(String(activity.id));
 
   // Indsætter aktivitetens oplysninger i formularen.
   setActivityName(activity.name);
-  setActivityDuration(activity.duration);
+  setActivityDuration(activity.duration || 'one');
   setActivityStartDate(activity.startDate);
   setActivityEndDate(activity.endDate);
   setActivityStartTime(activity.startTime);
   setActivityEndTime(activity.endTime);
   setActivityLocation(activity.location);
   setActivityDescription(activity.description);
-  setActivityGroups(activity.groups);
-
-  // Ruller formularen frem, så den kan udfyldes.
-  setScreen('activities');
+  setActivityGroups(activity.groups || []);
+  setScreen('activityForm');
 }
 
 // Kontrollerer oplysningerne og gemmer en ny lejr.
@@ -1508,12 +1562,12 @@ async function removeLeaderFromGroup(leaderId: number) {
               setShowCampForm(true);
             }}
           >
-            <Text style={styles.createButtonText}>+ Opret ny lejr</Text>
+            <Text style={styles.createButtonText}>Opret ny lejr</Text>
           </TouchableOpacity>
         </ScrollView>
 
-      ) : (
-
+      ) : screen === 'activities' ? (
+        //Aktiviteter start
         // Aktiviteternes side vises, når brugeren vælger Aktiviteter.
         <ScrollView contentContainerStyle={styles.content}>
 
@@ -1527,6 +1581,27 @@ async function removeLeaderFromGroup(leaderId: number) {
 
           {/* Overskrift til listen med gemte aktiviteter. */}
           <Text style={styles.sectionTitle}>Dine oprettede aktiviteter</Text>
+
+          {/* Knap til at starte oprettelsen af en ny aktivitet. */}
+          <TouchableOpacity
+          style={styles.createButton}
+          onPress={() => {
+            setEditingActivityId(null);
+            setActivityName('');
+            setActivityLocation('');
+            setActivityGroups([]);
+            setActivityStartTime('');
+            setActivityEndTime('');
+            setActivityStartDate('');
+            setActivityEndDate('');
+            setActivityDescription('');
+            setActivityDuration('one');
+            setScreen('activityForm');
+          }}
+          
+        >
+          <Text style={styles.createButtonText}>Opret aktivitet</Text>
+        </TouchableOpacity>
 
           {/* Viser en besked, hvis der endnu ikke er gemt aktiviteter. */}
           {activities.length === 0 ? (
@@ -1549,9 +1624,9 @@ async function removeLeaderFromGroup(leaderId: number) {
                 </Text>
                 {/* Viser hvilke FDF-hold der deltager i aktiviteten. */}
                 <Text style={styles.campDate}>
-                  Hold: {activity.groups.length > 0
-                    ? activity.groups.join(', ')
-                    : 'Ingen hold valgt'}
+                  Hold: {Array.isArray(activity.groups) && activity.groups.length > 0
+                  ? activity.groups.join(', ')
+                  : 'Ingen hold valgt'}
                 </Text>
 
                 {/* Viser beskrivelsen af aktiviteten. */}
@@ -1578,9 +1653,15 @@ async function removeLeaderFromGroup(leaderId: number) {
             ))
           )}
 
-          {/* Vælg om aktiviteten varer én eller flere dage. */}
-          <Text style={styles.subtitle}>
-            Hvor længe varer aktiviteten?
+        </ScrollView>
+      ) : screen === 'activityForm' ? (
+        <ScrollView contentContainerStyle={styles.content}>
+          <TouchableOpacity onPress={() => setScreen('activities')}>
+            <Text style={styles.backButton}>‹ Tilbage til aktiviteter</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.welcome}>
+            {editingActivityId !== null ? 'Rediger aktivitet' : 'Opret aktivitet'}
           </Text>
 
           {/* Knap til aktiviteter på én dag. */}
@@ -1612,6 +1693,49 @@ async function removeLeaderFromGroup(leaderId: number) {
             value={activityName}
             onChangeText={setActivityName}
           />
+        
+
+          {/* Felt til stedet, hvor aktiviteten foregår. */}
+          <Text style={styles.formLabel}>Sted</Text>
+          <TextInput
+            style={styles.formInput}
+            placeholder="F.eks. kredshuset eller skoven"
+            value={activityLocation}
+            onChangeText={setActivityLocation}
+          />
+
+          {/* Overskrift til valg af deltagende FDF-hold. */}
+          <Text style={styles.formLabel}>Hvem skal deltage?</Text>
+
+          {/* Gennemgår alle FDF-hold og viser dem som valgbare knapper. */}
+          {participantGroups.map((group) => (
+            <TouchableOpacity
+              key={group}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: 10,
+                marginBottom: 5,
+                backgroundColor: activityGroups.includes(group)
+                  ? '#d6eadf'
+                  : '#f2f2f2',
+                borderRadius: 8,
+              }}
+              onPress={() => {
+                // Fjerner holdet, hvis det allerede er valgt, ellers tilføjes det.
+                setActivityGroups((currentGroups) =>
+                  currentGroups.includes(group)
+                    ? currentGroups.filter((item) => item !== group)
+                    : [...currentGroups, group]
+                );
+              }}
+            >
+              <Text style={{ fontSize: 16 }}>
+                {activityGroups.includes(group) ? '☑' : '☐'} {group}
+              </Text>
+            </TouchableOpacity>
+          ))}
+
           {/* Felt til aktivitetens starttidspunkt. */}
           <Text style={styles.formLabel}>Starttidspunkt</Text>
           <TouchableOpacity
@@ -1664,47 +1788,6 @@ async function removeLeaderFromGroup(leaderId: number) {
               }}
             />
           )}
-
-          {/* Felt til stedet, hvor aktiviteten foregår. */}
-          <Text style={styles.formLabel}>Sted</Text>
-          <TextInput
-            style={styles.formInput}
-            placeholder="F.eks. kredshuset eller skoven"
-            value={activityLocation}
-            onChangeText={setActivityLocation}
-          />
-
-          {/* Overskrift til valg af deltagende FDF-hold. */}
-          <Text style={styles.formLabel}>Hvem skal deltage?</Text>
-
-          {/* Gennemgår alle FDF-hold og viser dem som valgbare knapper. */}
-          {participantGroups.map((group) => (
-            <TouchableOpacity
-              key={group}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                padding: 10,
-                marginBottom: 5,
-                backgroundColor: activityGroups.includes(group)
-                  ? '#d6eadf'
-                  : '#f2f2f2',
-                borderRadius: 8,
-              }}
-              onPress={() => {
-                // Fjerner holdet, hvis det allerede er valgt, ellers tilføjes det.
-                setActivityGroups((currentGroups) =>
-                  currentGroups.includes(group)
-                    ? currentGroups.filter((item) => item !== group)
-                    : [...currentGroups, group]
-                );
-              }}
-            >
-              <Text style={{ fontSize: 16 }}>
-                {activityGroups.includes(group) ? '☑' : '☐'} {group}
-              </Text>
-            </TouchableOpacity>
-          ))}
 
           {/* Felt til aktivitetens startdato. */}
           <Text style={styles.formLabel}>Startdato</Text>
@@ -1847,6 +1930,10 @@ async function removeLeaderFromGroup(leaderId: number) {
           
 
         </ScrollView>
+      ) : (
+        <View>
+          <Text>Side ikke fundet</Text>
+        </View>
       )}
     </SafeAreaView>
   );
