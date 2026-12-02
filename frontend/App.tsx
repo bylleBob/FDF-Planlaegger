@@ -19,6 +19,7 @@ const menuItems = [
   { icon: '🏕️', title: 'Lejre', description: 'Opret og planlæg lejre' },
   { icon: '🎯', title: 'Aktiviteter', description: 'Planlæg dagens program' },
   { icon: '👥', title: 'Ledere', description: 'Se ledere og grupper' },
+  { icon: '🕒', title: 'Vagtplan', description: 'Opret og planlæg vagter' },
   { icon: '⚙️', title: 'Indstillinger', description: 'App og brugerindstillinger' },
 ];
 
@@ -80,7 +81,7 @@ function formatDate(date: Date) {
   return `${date.getDate()}. ${monthNames[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-//  
+// Omdanner en dato til eksempelvis "12-11-2026".
 export default function App() {
 
   // Adressen til backend-serveren
@@ -101,25 +102,30 @@ export default function App() {
 
   // Gemmer alle ledere fra databasen.
   const [allLeaders, setAllLeaders] = useState<any[]>([]);
+
+  // Gemmer den leder, der vises i lederoversigten.
+  const [selectedLeader, setSelectedLeader] = useState<any>(null);
+
+  // Gemmer navnet på den nye leder, brugeren er ved at oprette.
   const [newLeaderName, setNewLeaderName] = useState('');
 
-  // Henter grupperne fra databasen.
-  useEffect(() => {
-    const hentGrupper = async () => {
-      try {
-        const response = await fetch(`${API_URL}/groups`);
-        const data = await response.json();
+// Henter grupperne fra databasen.
+useEffect(() => {
+  const hentGrupper = async () => {
+    try {
+      const response = await fetch(`${API_URL}/groups`);
+      const data = await response.json();
 
-        console.log('Data fra backend:', data);
+      console.log('Data fra backend:', data);
 
-        setGroups(Array.isArray(data) ? data : []);
-      } catch (error) {
-        console.error('Fejl ved hentning af grupper:', error);
-      }
-    };
+      setGroups(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error('Fejl ved hentning af grupper:', error);
+    }
+  };
 
-    hentGrupper();
-  }, []);
+  hentGrupper();
+}, []);
 
   // Henter lederne fra den valgte gruppe.
   useEffect(() => {
@@ -201,6 +207,20 @@ export default function App() {
 
         console.log('Aktiviteter fra databasen:', data);
 
+        console.log('Hold på aktiviteterne:', data.map((activity: any) => ({
+          id: activity.id,
+          name: activity.name,
+          groups: activity.groups
+        })));
+
+        console.log('TEST HOLD PÅ AKTIVITETER:', 
+          data.map((activity: any) => ({
+            id: activity.id,
+            name: activity.name,
+            groups: activity.groups
+          }))
+        );
+
         setActivities(Array.isArray(data) ? data : []);
       } catch (error) {
         console.error('Fejl ved hentning af aktiviteter:', error);
@@ -209,6 +229,28 @@ export default function App() {
     hentAktiviteter();
 
   }, []);
+// Henter alle vagter fra databasen.
+useEffect(() => {
+  const hentVagter = async () => {
+    try {
+      const response = await fetch(`${API_URL}/duties`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.details || data.error || 'Kunne ikke hente vagter');
+      }
+
+      console.log('Vagter fra databasen:', data);
+
+      setDuties(Array.isArray(data) ? data : []);
+
+    } catch (error) {
+      console.error('Fejl ved hentning af vagter:', error);
+    }
+  };
+
+  hentVagter();
+}, []);
 
   // Henter dags dato fra telefonen.
   const today = new Date();
@@ -237,6 +279,13 @@ export default function App() {
   // Styrer hvilken dato brugeren har valgt i datovælgeren for aktiviteter.
   const [activityDatePickerTarget, setActivityDatePickerTarget] = useState<'start' | 'end' | null>(null);
 
+  // Styrer kalenderen til vagterne.
+  const [dutyDatePickerTarget, setDutyDatePickerTarget] = useState<'start' | null>(null);
+  const [dutyDatePickerMonth, setDutyDatePickerMonth] = useState(new Date());
+
+  // Styrer tidsvælgeren til vagterne.
+  const [dutyTimePickerTarget, setDutyTimePickerTarget] = useState<'start' | 'end' | null>(null);
+
   // Gemmer den måned, der vises i datovælgeren for aktiviteter.
   const [activityDatePickerMonth, setActivityDatePickerMonth] = useState(new Date());
 
@@ -255,6 +304,13 @@ export default function App() {
   const activityDatePickerDays = new Date(
     activityDatePickerMonth.getFullYear(),
     activityDatePickerMonth.getMonth() + 1,
+    0
+  ).getDate();
+
+  // Finder antal dage i den viste måned for vagtens kalender.
+  const dutyDatePickerDays = new Date(
+    dutyDatePickerMonth.getFullYear(),
+    dutyDatePickerMonth.getMonth() + 1,
     0
   ).getDate();
 
@@ -284,8 +340,25 @@ export default function App() {
   // Gemmer de FDF-hold, der er valgt til aktiviteten.
   const [activityGroups, setActivityGroups] = useState<string[]>([]);
 
+  // Gemmer de ledere, der er valgt til aktiviteten.
+  const [activityLeaderIds, setActivityLeaderIds] = useState<number[]>([]);
+
   // Gemmer alle aktiviteter, der er oprettet.
   const [activities, setActivities] = useState<any[]>([]);
+
+  // Gemmer alle vagter fra databasen.
+  const [duties, setDuties] = useState<any[]>([]);
+
+  // Felter til oprettelse af en vagt.
+  const [dutyType, setDutyType] = useState('Siestavagt');
+  const [dutyStartDate, setDutyStartDate] = useState('');
+  const [dutyEndDate, setDutyEndDate] = useState('');
+  const [dutyStartTime, setDutyStartTime] = useState('');
+  const [dutyEndTime, setDutyEndTime] = useState('');
+  const [dutyLeaderIds, setDutyLeaderIds] = useState<number[]>([]);
+  const [dutyGroupIds, setDutyGroupIds] = useState<number[]>([]);
+  const [dutyLocation, setDutyLocation] = useState('');
+  const [leaderSearch, setLeaderSearch] = useState('');
 
   // Gemmer ID'et på den aktivitet, der redigeres.
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
@@ -505,12 +578,19 @@ const saveActivity = async () => {
     location: activityLocation,
     description: activityDescription,
     groups: activityGroups,
+    leaderIds: activityLeaderIds,
   };
 
   try {
-    // Gemmer aktiviteten i databasen.
-    const response = await fetch(`${API_URL}/activities`, {
-      method: 'POST',
+    // Vælger POST ved oprettelse og PUT ved redigering.
+    const isEditing = editingActivityId !== null;
+
+    const url = isEditing
+      ? `${API_URL}/activities/${editingActivityId}`
+      : `${API_URL}/activities`;
+
+    const response = await fetch(url, {
+      method: isEditing ? 'PUT' : 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -541,7 +621,13 @@ const saveActivity = async () => {
     setEditingActivityId(null);
     setScreen('activities');
 
-    Alert.alert('Gemt', 'Aktiviteten er gemt.');
+   Alert.alert(
+      'Gemt',
+      isEditing
+        ? 'Aktiviteten er blevet opdateret.'
+        : 'Aktiviteten er oprettet.'
+    );
+
   } catch (error: any) {
     console.error('Fejl ved gemning af aktivitet:', error);
     Alert.alert(
@@ -621,7 +707,7 @@ function deleteActivity(activityId: string) {
 function editActivity(activity: any) {
   // Gemmer det rigtige ID fra databasen.
   setEditingActivityId(String(activity.id));
-
+  console.log('Aktivitet der redigeres:', activity.id);
   // Indsætter aktivitetens oplysninger i formularen.
   setActivityName(activity.name);
   setActivityDuration(activity.duration || 'one');
@@ -632,6 +718,13 @@ function editActivity(activity: any) {
   setActivityLocation(activity.location);
   setActivityDescription(activity.description);
   setActivityGroups(activity.groups || []);
+
+  setActivityLeaderIds(
+    activity.leaders
+      ? activity.leaders.map((leader: any) => leader.id)
+      : []
+  );
+    
   setScreen('activityForm');
 }
 
@@ -761,7 +854,7 @@ async function saveCamp() {
     }
 
       // Sletter en leder fra databasen.
-  async function deleteLeader(leaderId: number, leaderName: string) {
+async function deleteLeader(leaderId: number, leaderName: string) {
     Alert.alert(
       'Slet leder',
       `Er du sikker på, at du vil slette ${leaderName}?`,
@@ -799,7 +892,138 @@ async function saveCamp() {
         },
       ]
     );
+}
+// Skifter måned i vagtens kalender.
+function changeDutyDatePickerMonth(direction: number) {
+  setDutyDatePickerMonth((currentMonth) => {
+    const newMonth = new Date(currentMonth);
+    newMonth.setMonth(newMonth.getMonth() + direction);
+    return newMonth;
+  });
+}
+
+
+async function fetchDuties() {
+  try {
+    const response = await fetch(`${API_URL}/duties`);
+
+    if (!response.ok) {
+      throw new Error('Kunne ikke hente vagter.');
+    }
+
+    const data = await response.json();
+
+    setDuties(Array.isArray(data) ? data : []);
+
+    console.log('Hentede vagter:', data);
+  } catch (error) {
+    console.error('Fejl ved hentning af vagter:', error);
+    Alert.alert('Fejl', 'Vagterne kunne ikke hentes.');
   }
+}
+
+// Beregner vagtens slutdato.
+function getDutyEndDate(startDate: string, type: string) {
+  const [day, month, year] = startDate.split('-').map(Number);
+  const endDate = new Date(year, month - 1, day);
+
+  if (type === 'Nattevagt') {
+    endDate.setDate(endDate.getDate() + 1);
+  }
+
+  return [
+    String(endDate.getDate()).padStart(2, '0'),
+    String(endDate.getMonth() + 1).padStart(2, '0'),
+    endDate.getFullYear(),
+  ].join('-');
+}
+
+// Tilføjer eller fjerner en gruppe fra vagtens valgte grupper.
+function toggleDutyGroup(groupId: number) {
+  setDutyGroupIds((currentGroups) => {
+    if (currentGroups.includes(groupId)) {
+      return currentGroups.filter((id) => id !== groupId);
+    }
+
+    return [...currentGroups, groupId];
+  });
+
+  
+}
+
+// Tilføjer eller fjerner en leder fra vagtens valgte ledere.
+function toggleDutyLeader(leaderId: number) {
+  setDutyLeaderIds((currentLeaders) => {
+    if (currentLeaders.includes(leaderId)) {
+      return currentLeaders.filter((id) => id !== leaderId);
+    }
+
+    return [...currentLeaders, leaderId];
+  });
+}
+
+// Opretter en ny vagt i databasen.
+async function addDuty() {
+  if (
+    !dutyStartDate ||
+    !dutyEndDate ||
+    !dutyStartTime ||
+    !dutyEndTime ||
+    dutyLeaderIds.length === 0 ||  
+    dutyGroupIds.length === 0 ||  
+    !dutyLocation.trim()
+  ) {
+    Alert.alert('Mangler oplysninger', 'Udfyld alle felter.');
+    return;
+  }
+
+  try {
+    const response = await fetch(`${API_URL}/duties`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        dutyType,
+        startDate: dutyStartDate,
+        endDate: dutyEndDate,
+        startTime: dutyStartTime,
+        endTime: dutyEndTime,
+        leaderIds: dutyLeaderIds,
+        groupIds: dutyGroupIds,
+        location: dutyLocation.trim(),
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.details || data.error || 'Kunne ikke oprette vagten.');
+    }
+
+    await fetchDuties();
+
+    if (!response.ok) {
+      throw new Error(data.details || data.error || 'Kunne ikke oprette vagten.');
+    }
+
+    setDutyType('Siestavagt');
+    setDutyStartDate('');
+    setDutyEndDate('');
+    setDutyStartTime('');
+    setDutyEndTime('');
+    setDutyLeaderIds([]);
+    setDutyGroupIds([]);
+    setDutyLocation('');
+    setLeaderSearch('');
+
+    Alert.alert('Gemt', 'Vagten er oprettet.');
+
+  } catch (error) {
+    console.error('Fejl ved oprettelse af vagt:', error);
+    Alert.alert('Fejl', 'Vagten kunne ikke oprettes.');
+  }
+}
 
   // Henter lederne, der er tilknyttet den valgte gruppe.
 async function loadGroupLeaders(groupId: number) {
@@ -930,6 +1154,10 @@ async function removeLeaderFromGroup(leaderId: number) {
                 // Åbner lederadministrationen.
                 else if (item.title === 'Ledere') {
                   setScreen('leaders');
+                }
+
+                else if (item.title === 'Vagtplan') {
+                  setScreen('dutyPlan');
                 }
 
                 // Åbner indstillingerne.
@@ -1230,8 +1458,17 @@ async function removeLeaderFromGroup(leaderId: number) {
           </TouchableOpacity>
 
           {allLeaders.map((leader) => (
-            <View key={leader.LeaderId} style={styles.groupCard}>
+          <View key={leader.LeaderId} style={styles.groupCard}>
+
+            <TouchableOpacity
+              onPress={() => {
+                setSelectedLeader(leader);
+                setScreen('leaderOverview');
+              }}
+            >
               <Text style={styles.groupName}>{leader.Name}</Text>
+              <Text style={styles.campDate}>Se lederoversigt ›</Text>
+            </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => deleteLeader(leader.LeaderId, leader.Name)}
@@ -1243,6 +1480,421 @@ async function removeLeaderFromGroup(leaderId: number) {
             </View>
           ))}
         </ScrollView>
+        
+        ) : screen === 'leaderOverview' ? (
+
+          // Viser den valgte leders oversigt.
+          <ScrollView contentContainerStyle={styles.content}>
+
+            <TouchableOpacity onPress={() => setScreen('leaders')}>
+              <Text style={styles.backButton}>‹ Tilbage til ledere</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.welcome}>
+              {selectedLeader?.Name}
+            </Text>
+
+            <Text style={styles.subtitle}>
+              Her kan du se lederens aktiviteter og vagter.
+            </Text>
+
+            <Text style={styles.sectionTitle}>
+              Mine aktiviteter
+            </Text>
+
+            {activities.filter((activity) =>
+              Array.isArray(activity.leaders) &&
+              activity.leaders.some(
+                (leader: any) =>
+                  Number(leader.id) === Number(selectedLeader?.LeaderId)
+              )
+            ).length > 0 ? (
+
+              activities
+                .filter((activity) =>
+                  Array.isArray(activity.leaders) &&
+                  activity.leaders.some(
+                    (leader: any) =>
+                      Number(leader.id) === Number(selectedLeader?.LeaderId)
+                  )
+                )
+                .map((activity) => (
+                  <View key={activity.id} style={styles.campCard}>
+                    <Text style={styles.campName}>
+                      {activity.name}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Dato: {activity.startDate}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Tid: {activity.startTime} - {activity.endTime}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Sted: {activity.location || 'Ikke angivet'}
+                    </Text>
+                  </View>
+                ))
+
+            ) : (
+              <Text style={styles.emptyText}>
+                Lederen er ikke tilknyttet nogen aktiviteter endnu.
+              </Text>
+            )}
+
+            <Text style={styles.sectionTitle}>
+              Mine vagter
+            </Text>
+
+            {duties.filter((duty) =>
+              Array.isArray(duty.leaderIds) &&
+              duty.leaderIds.some(
+                (id: number) => Number(id) === Number(selectedLeader?.LeaderId)
+              )
+            ).length > 0 ? (
+              duties
+                .filter((duty) =>
+                  Array.isArray(duty.leaderIds) &&
+                  duty.leaderIds.some(
+                    (id: number) => Number(id) === Number(selectedLeader?.LeaderId)
+                  )
+                )
+                .map((duty) => (
+                  <View key={duty.id} style={styles.campCard}>
+                    <Text style={styles.campName}>{duty.dutyType}</Text>
+
+                    <Text style={styles.campDate}>
+                      Dato: {duty.startDate}
+                      {duty.endDate !== duty.startDate ? ` - ${duty.endDate}` : ''}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Tid: {duty.startTime} - {duty.endTime}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Grupper: {duty.groups?.map((group: any) => group.name).join(', ') || 'Ingen grupper'}
+                    </Text>
+
+                    <Text style={styles.campDate}>
+                      Sted: {duty.location || 'Ikke angivet'}
+                    </Text>
+                   <TouchableOpacity
+                    style={{
+                      backgroundColor: '#c62828',
+                      padding: 14,
+                      borderRadius: 8,
+                      marginTop: 15,
+                      alignItems: 'center',
+                    }}
+                    onPress={() => {
+                      Alert.alert(
+                        'Meld fra vagt',
+                        'Er du sikker på, at du vil melde dig fra denne vagt?',
+                        [
+                          { text: 'Annuller', style: 'cancel' },
+                          {
+                            text: 'Meld mig fra',
+                            style: 'destructive',
+                            onPress: async () => {
+                              try {
+                                const response = await fetch(
+                                  `${API_URL}/duties/${duty.id}/leaders/${selectedLeader?.LeaderId}`,
+                                  { method: 'DELETE' }
+                                );
+
+                               const responseText = await response.text();
+
+                                console.log('Svar fra framelding:', response.status, responseText);
+
+                                let data;
+
+                                try {
+                                  data = JSON.parse(responseText);
+                                } catch {
+                                  throw new Error(
+                                    `Backend svarede med HTTP ${response.status}: ${responseText}`
+                                  );
+                                }
+
+                                if (!response.ok) {
+                                  throw new Error(data.error || 'Kunne ikke melde fra.');
+                                }
+
+                                await fetchDuties();
+                                Alert.alert('Gennemført', data.message);
+                              } catch (error) {
+                                console.error('Framelding fejlede:', error);
+                                Alert.alert('Fejl', 'Du kunne ikke meldes fra vagten.');
+                              }
+                            }
+                          }
+                        ]
+                      );
+                    }}
+                  >
+                    <Text style={{ color: '#ffffff', fontWeight: 'bold', fontSize: 16 }}>
+                      Meld mig fra vagten
+                    </Text>
+                  </TouchableOpacity>
+                  </View>
+                ))
+            ) : (
+              <Text style={styles.emptyText}>
+                Lederen er ikke tilknyttet nogen vagter endnu.
+              </Text>
+            )}
+
+          </ScrollView>
+
+          ) : screen === 'dutyPlan' ? (
+
+          // Viser vagtplanen og formularen til oprettelse af vagter.
+          <ScrollView contentContainerStyle={styles.content}>
+
+            <TouchableOpacity onPress={() => setScreen('home')}>
+              <Text style={styles.backButton}>‹ Tilbage til hovedmenu</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.welcome}>Vagtplan</Text>
+
+            <Text style={styles.subtitle}>Opret en ny vagt</Text>
+
+            <Text style={styles.sectionTitle}>Vælg vagttype</Text>
+
+            {['Siestavagt', 'Nattevagt', 'TUT-vagt'].map((type) => (
+              <TouchableOpacity
+                key={type}
+                style={[
+                  styles.groupCard,
+                  dutyType === type && { borderWidth: 2, borderColor: '#4CAF50' }
+                ]}
+                onPress={() => {
+                  setDutyType(type);
+
+                  if (dutyStartDate) {
+                    setDutyEndDate(getDutyEndDate(dutyStartDate, type));
+                  }
+                }}
+              >
+                <Text style={styles.groupName}>
+                  {dutyType === type ? '✓ ' : ''}{type}
+                </Text>
+              </TouchableOpacity>
+            ))}
+
+        <Text style={styles.sectionTitle}>Dato</Text>
+
+        <Text style={styles.formLabel}>Startdato</Text>
+
+        <TouchableOpacity
+          style={styles.formInput}
+          onPress={() => {
+            setDutyDatePickerTarget('start');
+            setDutyDatePickerMonth(new Date());
+          }}
+        >
+          <Text>{dutyStartDate || 'Vælg startdato'}</Text>
+        </TouchableOpacity>
+
+        {dutyType === 'Nattevagt' && (
+          <>
+            <Text style={styles.formLabel}>Slutdato</Text>
+            <View style={styles.formInput}>
+              <Text>{dutyEndDate || 'Vælg startdato først'}</Text>
+            </View>
+          </>
+        )}
+
+        {dutyDatePickerTarget !== null && (
+          <View style={styles.datePickerContainer}>
+            <View style={styles.datePickerHeader}>
+              <TouchableOpacity
+                onPress={() => changeDutyDatePickerMonth(-1)}
+              >
+                <Text style={styles.datePickerArrow}>‹</Text>
+              </TouchableOpacity>
+
+              <Text style={styles.datePickerTitle}>
+                {dutyDatePickerMonth.toLocaleDateString('da-DK', {
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </Text>
+
+              <TouchableOpacity
+                onPress={() => changeDutyDatePickerMonth(1)}
+              >
+                <Text style={styles.datePickerArrow}>›</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {Array.from(
+                { length: dutyDatePickerDays },
+                (_, index) => {
+                  const day = index + 1;
+
+                  return (
+                    <TouchableOpacity
+                      key={day}
+                      style={styles.datePickerDay}
+                      onPress={() => {
+                        const selectedDate =
+                          `${String(day).padStart(2, '0')}-` +
+                          `${String(dutyDatePickerMonth.getMonth() + 1).padStart(2, '0')}-` +
+                          `${dutyDatePickerMonth.getFullYear()}`;
+
+                        setDutyStartDate(selectedDate);
+                        setDutyEndDate(
+                          getDutyEndDate(selectedDate, dutyType)
+                        );
+
+                        setDutyDatePickerTarget(null);
+                      }}
+                    >
+                      <Text style={styles.datePickerDayText}>
+                        {day}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }
+              )}
+            </View>
+          </View>
+        )}
+            
+
+            <Text style={styles.sectionTitle}>Tidspunkter</Text>
+
+            <Text style={styles.formLabel}>Starttidspunkt</Text>
+
+            <TouchableOpacity
+              style={styles.formInput}
+              onPress={() => setDutyTimePickerTarget('start')}
+            >
+              <Text>{dutyStartTime || 'Vælg starttidspunkt'}</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.formLabel}>Sluttidspunkt</Text>
+
+            <TouchableOpacity
+              style={styles.formInput}
+              onPress={() => setDutyTimePickerTarget('end')}
+            >
+              <Text>{dutyEndTime || 'Vælg sluttidspunkt'}</Text>
+            </TouchableOpacity>
+
+            {dutyTimePickerTarget !== null && (
+              <DateTimePicker
+                value={(() => {
+                  const time =
+                    dutyTimePickerTarget === 'start'
+                      ? dutyStartTime || '10:00'
+                      : dutyEndTime || '12:00';
+
+                  const [hours, minutes] = time.split(':').map(Number);
+                  const pickerTime = new Date();
+                  pickerTime.setHours(hours, minutes, 0, 0);
+                  return pickerTime;
+                })()}
+                mode="time"
+                display="clock"
+                is24Hour={true}
+                onChange={(event, selectedTime) => {
+                  if (event.type === 'set' && selectedTime) {
+                    const hours = String(selectedTime.getHours()).padStart(2, '0');
+                    const minutes = String(selectedTime.getMinutes()).padStart(2, '0');
+                    const time = `${hours}:${minutes}`;
+
+                    if (dutyTimePickerTarget === 'start') {
+                      setDutyStartTime(time);
+                    } else {
+                      setDutyEndTime(time);
+                    }
+                  }
+
+                  setDutyTimePickerTarget(null);
+                }}
+              />
+            )}
+            
+
+            <Text style={styles.sectionTitle}>Vælg leder</Text>
+
+          <TextInput
+            style={styles.formInput}
+            placeholder="Søg efter leder"
+            value={leaderSearch}
+            onChangeText={setLeaderSearch}
+          />
+
+          {leaderSearch.trim().length > 0 && allLeaders
+            .filter((leader) =>
+              leader.Name.toLowerCase().includes(leaderSearch.toLowerCase())
+            )
+            .map((leader) => (
+              <TouchableOpacity
+                key={leader.LeaderId}
+                style={[
+                  styles.groupCard,
+                  dutyLeaderIds.includes(Number(leader.LeaderId)) &&
+                    { borderWidth: 2, borderColor: '#4CAF50' }
+                ]}
+                onPress={() => toggleDutyLeader(Number(leader.LeaderId))}
+              >
+                <Text style={styles.groupName}>
+                  {dutyLeaderIds.includes(Number(leader.LeaderId)) ? '✓ ' : ''}
+                  {leader.Name}
+                </Text>
+              </TouchableOpacity>
+            ))}
+
+            <Text style={styles.campDate}>
+              Valgte ledere: {dutyLeaderIds.length}
+            </Text>
+
+            <Text style={styles.sectionTitle}>Vælg grupper</Text>
+
+            {groups
+              .filter((group) => group.IsParticipantGroup)
+              .map((group) => (
+                <TouchableOpacity
+                  key={group.GroupId}
+                  style={[
+                    styles.groupCard,
+                    dutyGroupIds.includes(Number(group.GroupId)) &&
+                      { borderWidth: 2, borderColor: '#4CAF50' }
+                  ]}
+                  onPress={() => toggleDutyGroup(Number(group.GroupId))}
+                >
+                  <Text style={styles.groupName}>
+                    {dutyGroupIds.includes(Number(group.GroupId)) ? '✓ ' : ''}
+                    {group.Name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+
+            <Text style={styles.sectionTitle}>Sted</Text>
+
+            <TextInput
+              style={styles.formInput}
+              placeholder="Skriv hvor vagten foregår"
+              value={dutyLocation}
+              onChangeText={setDutyLocation}
+            />
+
+            <TouchableOpacity
+              style={styles.createButton}
+              onPress={addDuty}
+            >
+              <Text style={styles.createButtonText}>Opret vagt</Text>
+            </TouchableOpacity>
+            
+
+          </ScrollView>
         
         ) : screen === 'groupDetails' ? (
 
@@ -1282,12 +1934,18 @@ async function removeLeaderFromGroup(leaderId: number) {
               Tilføj leder til gruppen
             </Text>
 
-            {allLeaders
-              .filter(
-                (leader) =>
-                  !leaders.some(
-                    (groupLeader) =>
-                      groupLeader.LeaderId === leader.LeaderId
+            {leaderSearch.trim().length > 0 ? (
+              allLeaders
+                .filter((leader) =>
+                  leader.Name.toLowerCase().includes(leaderSearch.toLowerCase())
+                )
+            ) : (
+              allLeaders
+            ).filter(
+              (leader) =>
+                !leaders.some(
+                  (groupLeader) =>
+                    groupLeader.LeaderId === leader.LeaderId
                   )
               )
               .map((leader) => (
@@ -1590,12 +2248,14 @@ async function removeLeaderFromGroup(leaderId: number) {
             setActivityName('');
             setActivityLocation('');
             setActivityGroups([]);
+            setActivityLeaderIds([]);
             setActivityStartTime('');
             setActivityEndTime('');
             setActivityStartDate('');
             setActivityEndDate('');
             setActivityDescription('');
             setActivityDuration('one');
+            console.log('ÅBNER REDIGERINGSFORMULAR');
             setScreen('activityForm');
           }}
           
@@ -1609,8 +2269,10 @@ async function removeLeaderFromGroup(leaderId: number) {
               Du har endnu ikke oprettet nogen aktiviteter.
             </Text>
           ) : (
+            
             /* Viser alle aktiviteter, der er gemt. */
             activities.map((activity) => (
+            
               <View key={activity.id} style={styles.campCard}>
                 <Text style={styles.campName}>{activity.name}</Text>
                 <Text style={styles.campDate}>
@@ -1622,21 +2284,33 @@ async function removeLeaderFromGroup(leaderId: number) {
                 <Text style={styles.campDate}>
                   Sted: {activity.location}
                 </Text>
+
                 {/* Viser hvilke FDF-hold der deltager i aktiviteten. */}
                 <Text style={styles.campDate}>
                   Hold: {Array.isArray(activity.groups) && activity.groups.length > 0
-                  ? activity.groups.join(', ')
-                  : 'Ingen hold valgt'}
+                    ? activity.groups.join(', ')
+                    : 'Ingen hold valgt'}
+                </Text>
+
+                {/* Viser de ledere, der hjælper med aktiviteten. */}
+                <Text style={styles.campDate}>
+                  Ledere: {Array.isArray(activity.leaders) && activity.leaders.length > 0
+                    ? activity.leaders.map((leader: any) => leader.name).join(', ')
+                    : 'Ingen ledere valgt'}
                 </Text>
 
                 {/* Viser beskrivelsen af aktiviteten. */}
                 <Text style={styles.campDate}>
                   Beskrivelse: {activity.description || 'Ingen beskrivelse'}
                 </Text>
+
                 {/* Knap til at redigere aktiviteten. */}
                 <TouchableOpacity
                   style={styles.createButton}
-                  onPress={() => editActivity(activity)}
+                  onPress={() => {
+                    console.log('ÅBNER REDIGERINGSFORMULAR for aktivitet:', activity.id);
+                    editActivity(activity);
+                  }}
                 >
                   <Text style={styles.createButtonText}>Rediger aktivitet</Text>
                 </TouchableOpacity>
@@ -1644,16 +2318,18 @@ async function removeLeaderFromGroup(leaderId: number) {
                 {/* Knap til at slette aktiviteten. */}
                 <TouchableOpacity
                   style={styles.deleteButton}
-                  onPress={() => deleteActivity(activity.id)}
+                  onPress={() => {
+                    console.log('SLETTER aktivitet:', activity.id);
+                    deleteActivity(activity.id);
+                  }}
                 >
                   <Text style={styles.deleteButtonText}>Slet aktivitet</Text>
                 </TouchableOpacity>
-
+                
               </View>
             ))
-          )}
-
-        </ScrollView>
+            )}
+            </ScrollView>
       ) : screen === 'activityForm' ? (
         <ScrollView contentContainerStyle={styles.content}>
           <TouchableOpacity onPress={() => setScreen('activities')}>
@@ -1732,6 +2408,37 @@ async function removeLeaderFromGroup(leaderId: number) {
             >
               <Text style={{ fontSize: 16 }}>
                 {activityGroups.includes(group) ? '☑' : '☐'} {group}
+              </Text>
+            </TouchableOpacity>
+          ))}
+
+          {/* Overskrift til valg af ledere. */}
+          <Text style={styles.formLabel}>Aktivitetsledere</Text>
+
+          {/* Viser alle aktive ledere, som kan vælges til aktiviteten. */}
+          {allLeaders.map((leader) => (
+            <TouchableOpacity
+              key={leader.LeaderId}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: 10,
+                marginBottom: 5,
+                backgroundColor: activityLeaderIds.includes(leader.LeaderId)
+                  ? '#d6eadf'
+                  : '#f2f2f2',
+                borderRadius: 8,
+              }}
+              onPress={() => {
+                setActivityLeaderIds((currentLeaders) =>
+                  currentLeaders.includes(leader.LeaderId)
+                    ? currentLeaders.filter((id) => id !== leader.LeaderId)
+                    : [...currentLeaders, leader.LeaderId]
+                );
+              }}
+            >
+              <Text style={{ fontSize: 16 }}>
+                {activityLeaderIds.includes(leader.LeaderId) ? '☑' : '☐'} {leader.Name}
               </Text>
             </TouchableOpacity>
           ))}

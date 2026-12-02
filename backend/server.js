@@ -312,27 +312,85 @@ app.get('/groups/:id/leaders', async (req, res) => {
 });
 
 
+
 // Henter alle aktiviteter fra databasen.
 app.get('/activities', async (req, res) => {
+    console.log('GET /activities RAMT');
     try {
         const pool = await connectToDatabase();
-        // Henter alle aktiviteter fra databasen og formaterer dato og tid korrekt
+
         const result = await pool.request().query(`
             SELECT
-                ActivityId AS id,
-                Name AS name,
-                CONVERT(varchar(10), StartDate, 105) AS startDate,
-                CONVERT(varchar(10), EndDate, 105) AS endDate,
-                CONVERT(varchar(5), StartTime, 108) AS startTime,
-                CONVERT(varchar(5), EndTime, 108) AS endTime,
-                Location AS location,
-                Description AS description
-            FROM Activities
-            ORDER BY StartDate, StartTime
+                A.ActivityId AS id,
+                A.Name AS name,
+                CONVERT(varchar(10), A.StartDate, 105) AS startDate,
+                CONVERT(varchar(10), A.EndDate, 105) AS endDate,
+                CONVERT(varchar(5), A.StartTime, 108) AS startTime,
+                CONVERT(varchar(5), A.EndTime, 108) AS endTime,
+                A.Location AS location,
+                A.Description AS description,
+                G.Name AS groupName
+            FROM Activities A
+            LEFT JOIN ActivityGroups AG
+                ON A.ActivityId = AG.ActivityId
+            LEFT JOIN Groups G
+                ON AG.GroupId = G.GroupId
+            ORDER BY A.StartDate, A.StartTime, A.ActivityId
         `);
 
-        // Sender resultatet tilbage til klienten    
-        res.json(result.recordset);
+        // Samler holdene under den aktivitet, de tilhører.
+        const activitiesMap = new Map();
+
+        for (const row of result.recordset) {
+            if (!activitiesMap.has(row.id)) {
+                activitiesMap.set(row.id, {
+                    id: row.id,
+                    name: row.name,
+                    startDate: row.startDate,
+                    endDate: row.endDate,
+                    startTime: row.startTime,
+                    endTime: row.endTime,
+                    location: row.location,
+                    description: row.description,
+                    groups: [], 
+                    leaders: [] // Tilføj en tom array for ledere
+                });
+            }
+
+            if (row.groupName) {
+                activitiesMap.get(row.id).groups.push(row.groupName);
+            }
+        }
+        const activities = Array.from(activitiesMap.values());
+
+        // Henter de ledere, der er tilknyttet aktiviteterne.
+        const leadersResult = await pool.request().query(`
+            SELECT
+                AL.ActivityId AS activityId,
+                L.LeaderId AS id,
+                L.Name AS name
+            FROM ActivityLeaders AL
+            INNER JOIN Leaders L
+                ON AL.LeaderId = L.LeaderId
+            ORDER BY L.Name
+        `);
+
+        // Tilføjer lederne til de aktiviteter, de hører til.
+        for (const row of leadersResult.recordset) {
+            const activity = activitiesMap.get(row.activityId);
+
+            if (activity) {
+                activity.leaders.push({
+                    id: row.id,
+                    name: row.name
+                });
+            }
+        }
+
+        console.log('AKTIVITETER SENDT TIL APPEN:', JSON.stringify(activities, null, 2));
+
+        res.json(activities);
+
     } catch (error) {
         console.error('Fejl ved hentning af aktiviteter:', error);
         res.status(500).json({
@@ -341,6 +399,7 @@ app.get('/activities', async (req, res) => {
         });
     }
 });
+
     // Opretter en ny aktivitet i databasen.
     app.post('/activities', async (req, res) => {
         try {
@@ -355,7 +414,8 @@ app.get('/activities', async (req, res) => {
                 endTime,
                 location,
                 description,
-                groups
+                groups,
+                leaderIds
             } = req.body;
 
             console.log('MODTAGET AKTIVITET:', req.body);
@@ -412,6 +472,20 @@ app.get('/activities', async (req, res) => {
                     `);
             }
 
+            // Tilføjer de valgte ledere til aktiviteten.
+            for (const leaderId of leaderIds || []) {
+                await pool.request()
+                    .input('activityId', sql.Int, activityId)
+                    .input('leaderId', sql.Int, Number(leaderId))
+                    .query(`
+                        INSERT INTO ActivityLeaders (ActivityId, LeaderId)
+                        SELECT @activityId, LeaderId
+                        FROM Leaders
+                        WHERE LeaderId = @leaderId
+                        AND IsActive = 1
+                    `);
+            }
+
             // Sender en succesbesked tilbage til klienten med det nye ActivityId
             res.status(201).json({
                 message: 'Aktiviteten er oprettet',
@@ -428,121 +502,148 @@ app.get('/activities', async (req, res) => {
         }
     });
 
- // Opdaterer en eksisterende aktivitet i databasen.
-    app.put('/activities/:id', async (req, res) => {
-        const sql = require('mssql');
-        let transaction;
+ 
+// Opdaterer en eksisterende aktivitet i databasen.
+app.put('/activities/:id', async (req, res) => {
+    const sql = require('mssql');
+    let transaction;
 
-        // Starter en transaktion for at sikre, at alle opdateringer sker atomisk
-        try {
-            const activityId = Number(req.params.id);
-            const {
-                name,
-                startDate,
-                endDate,
-                startTime,
-                endTime,
-                location,
-                description,
-                groups
-            } = req.body;
+    try {
+        const activityId = Number(req.params.id);
+        const {
+            name,
+            startDate,
+            endDate,
+            startTime,
+            endTime,
+            location,
+            description,
+            groups,
+            leaderIds
+        } = req.body;
 
-            // Tjekker om de nødvendige oplysninger er gyldige
-            if (
-                !Number.isInteger(activityId) ||
-                !name ||
-                !name.trim()
-            ) {
-                return res.status(400).json({
-                    error: 'Aktivitetens oplysninger er ugyldige'
-                });
-            }
-
-            // Opretter forbindelse til databasen og starter en transaktion
-            const pool = await connectToDatabase();
-            transaction = new sql.Transaction(pool);
-            await transaction.begin();
-
-            // Opdaterer aktiviteten i databasen med de nye oplysninger
-            const result = await new sql.Request(transaction)
-                .input('id', sql.Int, activityId)
-                .input('name', sql.NVarChar(255), name.trim())
-                .input('startDate', sql.VarChar(10), startDate)
-                .input('endDate', sql.VarChar(10), endDate)
-                .input('startTime', sql.VarChar(5), startTime)
-                .input('endTime', sql.VarChar(5), endTime)
-                .input('location', sql.NVarChar(255), location || '')
-                .input('description', sql.NVarChar(sql.MAX), description || '')
-                .query(`
-                    UPDATE Activities
-                    SET
-                        Name = @name,
-                        StartDate = CONVERT(date, @startDate, 105),
-                        EndDate = CONVERT(date, @endDate, 105),
-                        StartTime = CONVERT(time, @startTime),
-                        EndTime = CONVERT(time, @endTime),
-                        Location = @location,
-                        Description = @description
-                    WHERE ActivityId = @id
-                `);
-
-            // Tjekker om aktiviteten blev fundet og opdateret
-            if (result.rowsAffected[0] === 0) {
-                await transaction.rollback();
-                return res.status(404).json({
-                    error: 'Aktiviteten blev ikke fundet'
-                });
-            }
-            // Fjerner alle eksisterende gruppe-tilknytninger for aktiviteten
-            await new sql.Request(transaction)
-                .input('id', sql.Int, activityId)
-                .query(`
-                    DELETE FROM ActivityGroups
-                    WHERE ActivityId = @id
-                `);
-
-            // Tilføjer de valgte grupper til aktiviteten
-            for (const groupName of groups || []) {
-                const groupResult = await new sql.Request(transaction)
-                    .input('id', sql.Int, activityId)
-                    .input('groupName', sql.NVarChar(255), groupName)
-                    .query(`
-                        INSERT INTO ActivityGroups (ActivityId, GroupId)
-                        SELECT @id, GroupId
-                        FROM Groups
-                        WHERE Name = @groupName
-                        AND IsParticipantGroup = 1
-                    `);
-
-                // Tjekker om gruppen blev fundet og tilføjet korrekt        
-                if (groupResult.rowsAffected[0] === 0) {
-                    throw new Error(`Holdet "${groupName}" blev ikke fundet`);
-                }
-            }
-            // Bekræfter transaktionen, hvis alt gik godt
-            await transaction.commit();
-            // Sender en succesbesked tilbage til klienten
-            res.json({
-                message: 'Aktiviteten er opdateret'
-            });
-            // Logger en succesbesked til konsollen½
-        } catch (error) {
-            if (transaction) {
-                try {
-                    await transaction.rollback();
-                } catch (rollbackError) {
-                    console.error('Fejl ved rollback:', rollbackError);
-                }
-            }
-            // Logger en fejl, hvis der opstår en fejl under opdateringen
-            console.error('Fejl ved opdatering af aktivitet:', error);
-            // Sender en fejlbesked tilbage til klienten
-            res.status(500).json({
-                error: 'Kunne ikke opdatere aktivitet',
-                details: error.message
+        // Tjekker om de nødvendige oplysninger er gyldige.
+        if (
+            !Number.isInteger(activityId) ||
+            !name ||
+            !name.trim()
+        ) {
+            return res.status(400).json({
+                error: 'Aktivitetens oplysninger er ugyldige'
             });
         }
-    });
+
+        // Opretter forbindelse til databasen og starter en transaktion.
+        const pool = await connectToDatabase();
+        transaction = new sql.Transaction(pool);
+        await transaction.begin();
+
+        // Opdaterer aktiviteten.
+        const result = await new sql.Request(transaction)
+            .input('id', sql.Int, activityId)
+            .input('name', sql.NVarChar(255), name.trim())
+            .input('startDate', sql.VarChar(10), startDate)
+            .input('endDate', sql.VarChar(10), endDate)
+            .input('startTime', sql.VarChar(5), startTime)
+            .input('endTime', sql.VarChar(5), endTime)
+            .input('location', sql.NVarChar(255), location || '')
+            .input('description', sql.NVarChar(sql.MAX), description || '')
+            .query(`
+                UPDATE Activities
+                SET
+                    Name = @name,
+                    StartDate = CONVERT(date, @startDate, 105),
+                    EndDate = CONVERT(date, @endDate, 105),
+                    StartTime = CONVERT(time, @startTime),
+                    EndTime = CONVERT(time, @endTime),
+                    Location = @location,
+                    Description = @description
+                WHERE ActivityId = @id
+            `);
+
+        // Tjekker om aktiviteten blev fundet.
+        if (result.rowsAffected[0] === 0) {
+            await transaction.rollback();
+            return res.status(404).json({
+                error: 'Aktiviteten blev ikke fundet'
+            });
+        }
+
+        // Fjerner de gamle gruppe-tilknytninger.
+        await new sql.Request(transaction)
+            .input('id', sql.Int, activityId)
+            .query(`
+                DELETE FROM ActivityGroups
+                WHERE ActivityId = @id
+            `);
+
+        // Fjerner de gamle ledertilknytninger.
+        await new sql.Request(transaction)
+            .input('id', sql.Int, activityId)
+            .query(`
+                DELETE FROM ActivityLeaders
+                WHERE ActivityId = @id
+            `);
+
+        // Tilføjer de valgte grupper til aktiviteten.
+        for (const groupName of groups || []) {
+            const groupResult = await new sql.Request(transaction)
+                .input('id', sql.Int, activityId)
+                .input('groupName', sql.NVarChar(255), groupName)
+                .query(`
+                    INSERT INTO ActivityGroups (ActivityId, GroupId)
+                    SELECT @id, GroupId
+                    FROM Groups
+                    WHERE Name = @groupName
+                    AND IsParticipantGroup = 1
+                `);
+
+            // Tjekker om gruppen blev fundet.
+            if (groupResult.rowsAffected[0] === 0) {
+                throw new Error(`Holdet "${groupName}" blev ikke fundet`);
+            }
+        }
+
+        // Tilføjer de valgte ledere til aktiviteten.
+        for (const leaderId of leaderIds || []) {
+            await new sql.Request(transaction)
+                .input('id', sql.Int, activityId)
+                .input('leaderId', sql.Int, Number(leaderId))
+                .query(`
+                    INSERT INTO ActivityLeaders (ActivityId, LeaderId)
+                    SELECT @id, LeaderId
+                    FROM Leaders
+                    WHERE LeaderId = @leaderId
+                    AND IsActive = 1
+                `);
+        }
+
+        // Bekræfter transaktionen, når alt er gemt.
+        await transaction.commit();
+
+        res.json({
+            message: 'Aktiviteten er opdateret'
+        });
+
+    } catch (error) {
+        // Ruller tilbage, hvis der opstår en fejl.
+        if (transaction) {
+            try {
+                await transaction.rollback();
+            } catch (rollbackError) {
+                console.error('Fejl ved rollback:', rollbackError);
+            }
+        }
+
+        console.error('Fejl ved opdatering af aktivitet:', error);
+
+        res.status(500).json({
+            error: 'Kunne ikke opdatere aktivitet',
+            details: error.message
+        });
+    }
+});
+
 
 
     // Sletter en aktivitet fra databasen.
@@ -581,10 +682,7 @@ app.delete('/activities/:id', async (req, res) => {
             `);
         // Bekræfter transaktionen, hvis alt gik godt
         await transaction.commit();
-        // Sender en succesbesked tilbage til klienten
-        res.json({
-            message: 'Aktiviteten er slettet'
-        });
+
         // Logger en succesbesked til konsollen
     } catch (error) {
         if (transaction) {
@@ -603,6 +701,237 @@ app.delete('/activities/:id', async (req, res) => {
         });
     }
 });
+
+
+
+
+app.get('/duties', async (req, res) => {
+  try {
+    const pool = await connectToDatabase();
+
+    const dutiesResult = await pool.request().query(`
+      SELECT
+        DutyId AS id,
+        DutyType AS dutyType,
+        CONVERT(varchar(10), StartDate, 105) AS startDate,
+        CONVERT(varchar(10), EndDate, 105) AS endDate,
+        CONVERT(varchar(5), StartTime, 108) AS startTime,
+        CONVERT(varchar(5), EndTime, 108) AS endTime,
+        Location AS location
+      FROM LeaderDuties
+      ORDER BY StartDate, StartTime
+    `);
+
+    const groupsResult = await pool.request().query(`
+      SELECT
+        DG.DutyId AS dutyId,
+        G.GroupID AS id,
+        G.Name AS name
+      FROM DutyGroups DG
+      INNER JOIN Groups G ON DG.GroupID = G.GroupID
+    `);
+
+    const leadersResult = await pool.request().query(`
+      SELECT DutyId AS dutyId, LeaderId AS leaderId
+      FROM DutyLeaders
+    `);
+
+    const dutiesMap = new Map();
+
+    for (const row of dutiesResult.recordset) {
+      dutiesMap.set(row.id, {
+        ...row,
+        groups: [],
+        leaderIds: []
+      });
+    }
+
+    for (const row of groupsResult.recordset) {
+      const duty = dutiesMap.get(row.dutyId);
+      if (duty) {
+        duty.groups.push({ id: row.id, name: row.name });
+      }
+    }
+
+    for (const row of leadersResult.recordset) {
+      const duty = dutiesMap.get(row.dutyId);
+      if (duty) {
+        duty.leaderIds.push(row.leaderId);
+      }
+    }
+
+    res.json(Array.from(dutiesMap.values()));
+  } catch (error) {
+    console.error('Fejl ved hentning af vagter:', error);
+    res.status(500).json({
+      error: 'Kunne ikke hente vagter',
+      details: error.message
+    });
+  }
+});
+
+
+
+
+
+app.post('/duties', async (req, res) => {
+  const sql = require('mssql');
+  let transaction;
+
+  try {
+    const {
+      dutyType,
+      startDate,
+      endDate,
+      startTime,
+      endTime,
+      leaderIds,
+      groupIds,
+      location
+    } = req.body;
+
+    const allowedTypes = ['Siestavagt', 'Nattevagt', 'TUT-vagt'];
+
+    if (
+      !allowedTypes.includes(dutyType) ||
+      !startDate ||
+      !endDate ||
+      !startTime ||
+      !endTime ||
+      !Array.isArray(leaderIds) ||
+      leaderIds.length === 0 ||
+      !leaderIds.every(id => Number.isInteger(Number(id)) && Number(id) > 0) ||
+      !Array.isArray(groupIds) ||
+      groupIds.length === 0 ||
+      !groupIds.every(id => Number.isInteger(Number(id)) && Number(id) > 0) ||
+      !location ||
+      !location.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Udfyld alle felter, og vælg mindst én leder og én gruppe.'
+      });
+    }
+
+    const pool = await connectToDatabase();
+
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    const dutyResult = await new sql.Request(transaction)
+      .input('dutyType', sql.NVarChar, dutyType)
+      .input('startDate', sql.NVarChar, startDate)
+      .input('endDate', sql.NVarChar, endDate)
+      .input('startTime', sql.NVarChar, startTime)
+      .input('endTime', sql.NVarChar, endTime)
+      .input('location', sql.NVarChar, location.trim())
+      .query(`
+        INSERT INTO LeaderDuties
+          (DutyType, StartDate, EndDate, StartTime, EndTime, Location)
+        OUTPUT INSERTED.DutyId AS id
+        VALUES (
+          @dutyType,
+          CONVERT(date, @startDate, 105),
+          CONVERT(date, @endDate, 105),
+          CONVERT(time, @startTime),
+          CONVERT(time, @endTime),
+          @location
+        )
+      `);
+
+    const dutyId = dutyResult.recordset[0].id;
+
+    for (const leaderId of [...new Set(leaderIds.map(Number))]) {
+      await new sql.Request(transaction)
+        .input('dutyId', sql.Int, dutyId)
+        .input('leaderId', sql.Int, leaderId)
+        .query(`
+          INSERT INTO DutyLeaders (DutyId, LeaderId)
+          VALUES (@dutyId, @leaderId)
+        `);
+    }
+
+    for (const groupId of [...new Set(groupIds.map(Number))]) {
+      await new sql.Request(transaction)
+        .input('dutyId', sql.Int, dutyId)
+        .input('groupId', sql.Int, groupId)
+        .query(`
+          INSERT INTO DutyGroups (DutyId, GroupID)
+          VALUES (@dutyId, @groupId)
+        `);
+    }
+
+    await transaction.commit();
+
+    res.status(201).json({
+      message: 'Vagten er oprettet',
+      id: dutyId
+    });
+
+  } catch (error) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('Fejl ved rollback:', rollbackError);
+      }
+    }
+
+    console.error('Fejl ved oprettelse af vagt:', error);
+
+    res.status(500).json({
+      error: 'Kunne ikke oprette vagten',
+      details: error.message
+    });
+  }
+});
+
+
+
+// Sletter en vagt fra databasen.
+app.delete('/duties/:id', async (req, res) => {
+    try {
+        const sql = require('mssql');
+        const dutyId = Number(req.params.id);
+
+        if (!Number.isInteger(dutyId) || dutyId < 1) {
+            return res.status(400).json({
+                error: 'Ugyldigt vagt-ID'
+            });
+        }
+
+        const pool = await connectToDatabase();
+
+        const result = await pool.request()
+            .input('dutyId', sql.Int, dutyId)
+            .query(`
+                DELETE FROM LeaderDuties
+                WHERE DutyId = @dutyId
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            return res.status(404).json({
+                error: 'Vagten blev ikke fundet'
+            });
+        }
+
+        res.json({
+            message: 'Vagten er slettet'
+        });
+
+    } catch (error) {
+        console.error('Fejl ved sletning af vagt:', error);
+        res.status(500).json({
+            error: 'Kunne ikke slette vagt',
+            details: error.message
+        });
+    }
+});
+
+
+
+
+
+
 
 
 // Vælger porten til backend-serveren
@@ -929,6 +1258,78 @@ app.delete('/camps/:id', async (req, res) => {
             details: error.message
         });
     }
+});
+
+app.delete('/duties/:id/leaders/:leaderId', async (req, res) => {
+  const sql = require('mssql');
+  let transaction;
+
+  try {
+    const dutyId = Number(req.params.id);
+    const leaderId = Number(req.params.leaderId);
+
+    if (
+      !Number.isInteger(dutyId) || dutyId <= 0 ||
+      !Number.isInteger(leaderId) || leaderId <= 0
+    ) {
+      return res.status(400).json({ error: 'Ugyldigt vagt- eller leder-ID.' });
+    }
+
+    const pool = await connectToDatabase();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    const request = new sql.Request(transaction);
+
+    await request
+      .input('dutyId', sql.Int, dutyId)
+      .input('leaderId', sql.Int, leaderId)
+      .query(`
+        DELETE FROM DutyLeaders
+        WHERE DutyId = @dutyId
+          AND LeaderId = @leaderId
+      `);
+
+    const remaining = await new sql.Request(transaction)
+      .input('dutyId', sql.Int, dutyId)
+      .query(`
+        SELECT COUNT(*) AS leaderCount
+        FROM DutyLeaders
+        WHERE DutyId = @dutyId
+      `);
+
+    if (remaining.recordset[0].leaderCount === 0) {
+      await new sql.Request(transaction)
+        .input('dutyId', sql.Int, dutyId)
+        .query(`
+          DELETE FROM LeaderDuties
+          WHERE DutyId = @dutyId
+        `);
+    }
+
+    await transaction.commit();
+
+    res.json({
+      message: remaining.recordset[0].leaderCount === 0
+        ? 'Vagten er slettet, da der ikke er flere ledere tilmeldt.'
+        : 'Du er meldt fra vagten.'
+    });
+
+  } catch (error) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('Fejl ved rollback:', rollbackError);
+      }
+    }
+
+    console.error('Fejl ved framelding fra vagt:', error);
+    res.status(500).json({
+      error: 'Kunne ikke melde lederen fra vagten.',
+      details: error.message
+    });
+  }
 });
 
 console.log('TEST: Activities-route er registreret');
